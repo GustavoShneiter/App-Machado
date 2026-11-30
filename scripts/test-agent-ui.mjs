@@ -30,10 +30,12 @@ try {
   }
   await choose('Confirmações')
   await page.getByRole('switch',{name:'Confirmar novos agendamentos'}).check()
+  await page.getByRole('switch',{name:'Avisar o profissional quando receber agendamento'}).check()
   await page.getByLabel('Enviar após quantos minutos? (0 = imediatamente)').fill('10')
   await page.getByRole('button',{name:'Salvar configurações',exact:true}).click()
   await page.getByText('Configurações salvas. Envios em andamento podem concluir com a configuração anterior.').waitFor()
   assert.equal(config.confirmation_delay_minutes,10)
+  assert.equal(config.professional_notifications_enabled,true)
   await choose('Aniversário e retorno')
   await page.getByLabel('Dias desde o último atendimento',{exact:true}).fill('20')
   await page.getByRole('button',{name:'Salvar configurações',exact:true}).click()

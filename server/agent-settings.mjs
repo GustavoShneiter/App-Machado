@@ -4,9 +4,9 @@ import { defaultConfig,validateConfig,cleanPhone,actions,fail } from '../shared/
 export async function settings(client,lock=false) {
  if(lock)await client.query('insert into agent_settings(config) values($1) on conflict(tenant_id) do nothing',[defaultConfig()])
  const row=(await client.query('select config,revision,updated_at from agent_settings'+(lock?' for update':''))).rows[0]
- return {config:row?.config??defaultConfig(),revision:row?.revision??1,updated_at:row?.updated_at??null}
+ return {config:{...defaultConfig(),...(row?.config??{})},revision:row?.revision??1,updated_at:row?.updated_at??null}
 }
-export const effectiveSettings=row=>({...row.config,assistant_enabled:process.env.AGENT_ENABLED==='true'&&row.config.assistant_enabled,confirmations_enabled:process.env.AGENT_ENABLED==='true'&&row.config.confirmations_enabled,reminders_enabled:process.env.AGENT_ENABLED==='true'&&row.config.reminders_enabled,birthday_enabled:process.env.AGENT_ENABLED==='true'&&row.config.birthday_enabled,reactivation_enabled:process.env.AGENT_ENABLED==='true'&&row.config.reactivation_enabled,revision:row.revision,updated_at:row.updated_at})
+export const effectiveSettings=row=>({...row.config,assistant_enabled:process.env.AGENT_ENABLED==='true'&&row.config.assistant_enabled,confirmations_enabled:process.env.AGENT_ENABLED==='true'&&row.config.confirmations_enabled,professional_notifications_enabled:process.env.AGENT_ENABLED==='true'&&row.config.professional_notifications_enabled,reminders_enabled:process.env.AGENT_ENABLED==='true'&&row.config.reminders_enabled,birthday_enabled:process.env.AGENT_ENABLED==='true'&&row.config.birthday_enabled,reactivation_enabled:process.env.AGENT_ENABLED==='true'&&row.config.reactivation_enabled,revision:row.revision,updated_at:row.updated_at})
 export async function administrativeAgent(client,path,method,body,user) {
  const write=method==='POST';
  if(path==='broadcast') {
@@ -34,6 +34,7 @@ export async function administrativeAgent(client,path,method,body,user) {
   const config=validateConfig(input,row.config)
   await client.query("update agent_outbox set status='suppressed',last_error_code='expired' where status='pending' and expires_at<=now()")
   const result=(await client.query('update agent_settings set config=$1,revision=revision+1,updated_by=$2,updated_at=now() returning config,revision,updated_at',[config,user.id])).rows[0]
+  if(!config.professional_notifications_enabled)await client.query("update agent_outbox set status='suppressed',last_error_code='professional_alerts_disabled' where kind='professional_booking' and status='pending'")
   // Only pending jobs may change scheduling. Claims and terminal records are immutable.
   await client.query(`update agent_outbox j set due_at=a.notification_cycle_at+make_interval(mins=>$1),available_at=a.notification_cycle_at+make_interval(mins=>$1)
    from appointments a where j.appointment_id=a.id and j.kind='confirmation' and j.status='pending'`,[config.confirmation_delay_minutes])
@@ -52,7 +53,7 @@ export async function administrativeAgent(client,path,method,body,user) {
  if(path==='activity') {
   const page=Math.max(0,Math.min(100000,Number(body.page)||0))
   const state=body.status||null;if(state&&!['pending','sending','sent','delivered','read','failed','uncertain','suppressed'].includes(state))throw fail('Filtro inválido.')
-  return {items:(await client.query(`select j.id,j.kind,j.status,j.created_at,j.due_at,j.sent_at,j.last_error_code,j.attempts,c.name customer_name from agent_outbox j join customers c on c.id=j.customer_id where ($1::text is null or j.status=$1) order by j.created_at desc,j.id desc limit 30 offset $2`,[state,page*30])).rows,page}
+  return {items:(await client.query(`select j.id,j.kind,j.status,j.created_at,j.due_at,j.sent_at,j.last_error_code,j.attempts,coalesce(p.name,c.name) customer_name from agent_outbox j left join customers c on c.id=j.customer_id left join professionals p on p.id=j.recipient_professional_id where ($1::text is null or j.status=$1) order by j.created_at desc,j.id desc limit 30 offset $2`,[state,page*30])).rows,page}
  }
  if(path==='contact-consent') {
   const phone=cleanPhone(body.phone)

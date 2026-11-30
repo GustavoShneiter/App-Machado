@@ -5,7 +5,7 @@ export const templateDefaults = {
  birthday:'Feliz aniversário, {cliente}! A equipe da {barbearia} deseja um ótimo dia para você!',
  reactivation:'Olá, {cliente}! Sentimos sua falta na {barbearia}. Quando quiser, fale conosco para escolher seu próximo horário.',
 };
-export const defaultConfig = () => ({assistant_enabled:false,confirmations_enabled:false,reminders_enabled:false,birthday_enabled:false,reactivation_enabled:false,confirmation_delay_minutes:0,reminder_offsets_minutes:[1440],campaign_start_hour:9,campaign_end_hour:19,birthday_send_hour:10,reactivation_days:40,message_templates:Object.fromEntries(Object.entries(templateDefaults).map(([key,text])=>[key,{text,revision:1}]))});
+export const defaultConfig = () => ({assistant_enabled:false,confirmations_enabled:false,professional_notifications_enabled:false,reminders_enabled:false,birthday_enabled:false,reactivation_enabled:false,confirmation_delay_minutes:0,reminder_offsets_minutes:[1440],campaign_start_hour:9,campaign_end_hour:19,birthday_send_hour:10,reactivation_days:40,message_templates:Object.fromEntries(Object.entries(templateDefaults).map(([key,text])=>[key,{text,revision:1}]))});
 export const actions=['capabilities','settings','catalog','customer_context','availability','prepare_booking','pending_booking','confirm_booking','reschedule_options','reschedule_appointment','opt_out','enqueue_campaigns','enqueue_reminders','claim_notification','ack_notification','delivery_update','heartbeat'];
 export const deliveryStates=['pending','sending','sent','delivered','read','failed','uncertain','suppressed'];
 export const fail=(message,status=400)=>Object.assign(new Error(message),{status});
@@ -20,7 +20,7 @@ export function validateTemplate(key,text) {
 export function validateConfig(input,previous=defaultConfig()) {
  const allowed=Object.keys(previous); if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!allowed.includes(k)))throw fail('Configuração inválida.');
  const c={...previous,...input};
- for(const k of ['assistant_enabled','confirmations_enabled','reminders_enabled','birthday_enabled','reactivation_enabled'])if(typeof c[k]!=='boolean')throw fail('Opção inválida.');
+ for(const k of ['assistant_enabled','confirmations_enabled','professional_notifications_enabled','reminders_enabled','birthday_enabled','reactivation_enabled'])if(typeof c[k]!=='boolean')throw fail('Opção inválida.');
  for(const [k,min,max] of [['confirmation_delay_minutes',0,60],['campaign_start_hour',0,23],['campaign_end_hour',1,24],['birthday_send_hour',0,23],['reactivation_days',0,36500]])if(!Number.isInteger(c[k])||c[k]<min||c[k]>max)throw fail('Confira o valor de '+k+'.');
  if(c.campaign_start_hour>=c.campaign_end_hour||c.birthday_send_hour<c.campaign_start_hour||c.birthday_send_hour>=c.campaign_end_hour)throw fail('Aniversário deve estar dentro da janela de campanhas.');
  const offsets=c.reminder_offsets_minutes;

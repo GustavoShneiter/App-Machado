@@ -206,6 +206,7 @@ export function ProfessionalsV2() {
     ativo: true,
     comissaoServicos: 50,
     comissaoProdutos: 20,
+    avisosWhatsapp: false,
   };
   const remove = async () => {
     if (
@@ -378,6 +379,12 @@ export function ProfessionalsV2() {
               />
               Ativo no agendamento
             </label>
+            <label className="check">
+              <input type="checkbox" checked={draft.avisosWhatsapp ?? false}
+                onChange={event => setDraft({ ...draft, avisosWhatsapp: event.target.checked })} />
+              Receber novos agendamentos no WhatsApp deste telefone
+            </label>
+            <p className="muted">Informe acima o número com DDD. Os avisos saem do WhatsApp da barbearia; cada profissional não precisa conectar um QR Code.</p>
             {draft.id ? <ProfessionalAccessPanel professionalId={draft.id} /> : <section className="professional-access-row"><strong>Login do profissional</strong><LoginFields {...login} change={values => setLogin(previous => ({ ...previous, ...values }))} /></section>}
             {draft.id && <AdminProfessionalGoals professionalId={draft.id} />}
             {error && <p className="form-error">{error}</p>}

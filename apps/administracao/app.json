@@ -1,7 +1,7 @@
 {
   "name": "Machado Gestão",
-  "version": "1.21.23",
-  "androidVersionCode": 54,
+  "version": "1.21.24",
+  "androidVersionCode": 57,
   "applicationId": "com.barbeariamachado.gestao",
   "webPath": "/app",
   "pcPath": "/admin",

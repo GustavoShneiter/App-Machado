@@ -68,6 +68,7 @@ const mapProfessional = (row: Record<string, unknown>): Profissional => ({
   foto_url: typeof row.photo_url === "string" ? row.photo_url : null,
   comissaoServicos: Number(row.default_commission_percent ?? 50),
   comissaoProdutos: Number(row.default_product_commission_percent ?? 20),
+  avisosWhatsapp: Boolean(row.whatsapp_booking_alerts),
 });
 export function CatalogProvider({ children, professionalId }: { children: ReactNode; professionalId?: string }) {
   const { search } = useLocation();
@@ -183,6 +184,7 @@ export function CatalogProvider({ children, professionalId }: { children: ReactN
       active: p.ativo,
       service_commission: p.comissaoServicos ?? 50,
       product_commission: p.comissaoProdutos ?? 20,
+      whatsapp_booking_alerts: p.avisosWhatsapp ?? false,
       ...(update.acesso ? { access: update.acesso } : {}),
     });
   };

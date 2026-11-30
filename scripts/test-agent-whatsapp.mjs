@@ -245,6 +245,29 @@ try {
    await enqueueCampaigns(c,saved);
    assert.equal((await c.query("select count(*)::int n from agent_outbox where kind='reactivation' and customer_id=$1",[eligible[0]])).rows[0].n,1,'No duplicate return invitation');
   });
+  await scoped(0,async c=>{
+   await c.query("update agent_outbox set status='suppressed' where status='pending'")
+   await c.query("update professionals set phone='45988887777',whatsapp_booking_alerts=true where id=$1",[pro])
+   const before=await administrativeAgent(c,'settings','GET',{}, {id:user,role:'owner'})
+   const {revision,updated_at,...input}=before;void updated_at
+   await administrativeAgent(c,'settings','POST',{...input,confirmations_enabled:false,reminders_enabled:false,birthday_enabled:false,reactivation_enabled:false,professional_notifications_enabled:true,expected_revision:revision},{id:user,role:'owner'})
+   const result=(await c.query("insert into appointments(customer_id,professional_id,service_id,starts_at,ends_at,expected_price_cents) values($1,$2,$3,now()+interval '10 days',now()+interval '10 days 40 minutes',4000) returning id",[customer,pro,service])).rows[0]
+   assert.equal((await c.query("select count(*)::int n from agent_outbox where appointment_id=$1 and kind='professional_booking'",[result.id])).rows[0].n,1)
+   await c.query('update appointments set expected_price_cents=4100 where id=$1',[result.id])
+   assert.equal((await c.query("select count(*)::int n from agent_outbox where appointment_id=$1 and kind='professional_booking'",[result.id])).rows[0].n,1)
+   const job=await agentAction(c,'claim_notification',{},integration)
+   assert.equal(job.kind,'professional_booking')
+   assert.deepEqual(job.recipient,{type:'professional',id:pro,phone:'45988887777'})
+   assert.match(job.message_text,/Cliente Teste.*Serviço: Corte.*Profissional: Barbeiro/s)
+   assert.equal(job.template_revision,1)
+   const second=(await c.query("insert into appointments(customer_id,professional_id,service_id,starts_at,ends_at,expected_price_cents) values($1,$2,$3,now()+interval '11 days',now()+interval '11 days 40 minutes',4000) returning id",[customer,pro,service])).rows[0]
+   await c.query("update appointments set status='cancelled' where id=$1",[second.id])
+   assert.equal((await c.query("select status from agent_outbox where appointment_id=$1 and kind='professional_booking'",[second.id])).rows[0].status,'suppressed')
+   await c.query("update professionals set whatsapp_booking_alerts=false where id=$1",[pro])
+   const third=(await c.query("insert into appointments(customer_id,professional_id,service_id,starts_at,ends_at,expected_price_cents) values($1,$2,$3,now()+interval '12 days',now()+interval '12 days 40 minutes',4000) returning id",[customer,pro,service])).rows[0]
+   assert.equal((await c.query("select count(*)::int n from agent_outbox where appointment_id=$1 and kind='professional_booking'",[third.id])).rows[0].n,0)
+  })
+  await scoped(1,async c=>assert.equal((await c.query("select count(*)::int n from agent_outbox where kind='professional_booking'")).rows[0].n,0))
   await scoped(0,c=>c.query('update agent_integrations set active=false where id=$1',[integration.id]))
   await assert.rejects(call('capabilities'),e=>e.status===401)
   console.log('PASS: full schema migrations, tenant isolation, settings conflicts, queue snapshots, callback-before-ack, repeat ack, revision/cancellation, consent and template validation. No production fixtures.')

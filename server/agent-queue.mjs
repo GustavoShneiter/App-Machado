@@ -40,15 +40,18 @@ export async function claimNotification(client,cfg,integration) {
  await client.query("update agent_outbox set status='uncertain',last_error_code='claim_expired' where status='sending' and claimed_at<now()-interval '10 minutes'")
  await client.query("update agent_outbox set status='suppressed',last_error_code='expired' where status='pending' and expires_at<=now()")
  const row=(await client.query(`select * from agent_outbox where status='pending' and available_at<=now()
-  and ((kind='confirmation' and $1) or (kind='reminder' and $2) or (kind='birthday' and $3) or (kind='reactivation' and $4) or kind='broadcast')
-  and (kind in('confirmation','reminder') or (extract(hour from now() at time zone 'America/Sao_Paulo') >= $5 and extract(hour from now() at time zone 'America/Sao_Paulo')<$6))
-  order by (kind='confirmation') desc,available_at,id for update skip locked limit 1`,[cfg.confirmations_enabled,cfg.reminders_enabled,cfg.birthday_enabled,cfg.reactivation_enabled,cfg.campaign_start_hour,cfg.campaign_end_hour])).rows[0]
+  and ((kind='confirmation' and $1) or (kind='reminder' and $2) or (kind='birthday' and $3) or (kind='reactivation' and $4) or (kind='professional_booking' and $7) or kind='broadcast')
+  and (kind in('confirmation','reminder','professional_booking') or (extract(hour from now() at time zone 'America/Sao_Paulo') >= $5 and extract(hour from now() at time zone 'America/Sao_Paulo')<$6))
+  order by (kind in('confirmation','professional_booking')) desc,available_at,id for update skip locked limit 1`,[cfg.confirmations_enabled,cfg.reminders_enabled,cfg.birthday_enabled,cfg.reactivation_enabled,cfg.campaign_start_hour,cfg.campaign_end_hour,cfg.professional_notifications_enabled])).rows[0]
  if(!row)return null
- const customer=(await client.query('select id,name,phone,birth_date from customers where id=$1',[row.customer_id])).rows[0]
- const a=row.appointment_id?(await client.query(`select a.id,a.starts_at,a.notification_cycle_at,a.status,a.appointment_notification_revision revision,coalesce((select string_agg(i.description,' + ' order by i.id) from commands cmd join command_items i on i.command_id=cmd.id where cmd.appointment_id=a.id and i.type='service'),s.name) service_name,p.name professional_name from appointments a join services s on s.id=a.service_id join professionals p on p.id=a.professional_id where a.id=$1`,[row.appointment_id])).rows[0]:null
- let suppress=!customer||!/^[1-9]\d{9,10}$/.test(customer.phone)
- if(row.kind==='confirmation'||row.kind==='reminder') {
+ const a=row.appointment_id?(await client.query(`select a.id,a.customer_id,a.professional_id,a.attendee_name,a.starts_at,a.notification_cycle_at,a.status,a.appointment_notification_revision revision,coalesce((select string_agg(i.description,' + ' order by i.id) from commands cmd join command_items i on i.command_id=cmd.id where cmd.appointment_id=a.id and i.type='service'),s.name) service_name,p.name professional_name from appointments a join services s on s.id=a.service_id join professionals p on p.id=a.professional_id where a.id=$1`,[row.appointment_id])).rows[0]:null
+ const customer=(await client.query('select id,name,phone,birth_date from customers where id=$1',[row.customer_id??a?.customer_id??null])).rows[0]
+ const pro=row.kind==='professional_booking'?(await client.query('select id,name,phone,active,whatsapp_booking_alerts from professionals where id=$1',[row.recipient_professional_id])).rows[0]:null
+ const currentProPhone=pro?.phone?.replace(/\D/g,'').replace(/^55(?=\d{10,11}$)/,'')
+ let suppress=!customer||(row.kind==='professional_booking'?!pro||!pro.active||!pro.whatsapp_booking_alerts||currentProPhone!==row.recipient_phone:!/^[1-9]\d{9,10}$/.test(customer.phone))
+ if(row.kind==='confirmation'||row.kind==='reminder'||row.kind==='professional_booking') {
   suppress ||= !a||a.revision!==row.appointment_revision||['completed','cancelled','no_show'].includes(a.status)||new Date(a.starts_at)<=new Date()
+  if(row.kind==='professional_booking')suppress ||= a.professional_id!==row.recipient_professional_id
   if(row.kind==='reminder'&&a) {
    const offset=cfg.reminder_offsets_minutes[row.reminder_index-1]
    suppress ||= !offset||new Date(a.notification_cycle_at)>new Date(new Date(a.starts_at).getTime()-offset*60000)
@@ -67,10 +70,14 @@ export async function claimNotification(client,cfg,integration) {
  const template=row.kind==='broadcast'?{text:row.message_text,revision:1}:cfg.message_templates[key],business=(await client.query('select name from business_settings where id=true')).rows[0]
  const date=a?new Date(a.starts_at):null
  const offset=cfg.reminder_offsets_minutes[row.reminder_index-1]
- const text=row.kind==='broadcast'?row.message_text:renderMessage(key,template.text,{cliente:customer.name,barbearia:business?.name||'Machado',servico:a?.service_name,profissional:a?.professional_name,data:date?.toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}),hora:date?.toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'}),antecedencia:offset%60===0?`${offset/60} horas`:`${offset} minutos`})
+ const day=date?.toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo',weekday:'long',day:'2-digit',month:'2-digit',year:'numeric'})
+ const hour=date?.toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'})
+ const text=row.kind==='professional_booking'
+  ?`${row.appointment_revision>1?'Agendamento atualizado':'Novo agendamento'} · ${business?.name||'Machado'}\n\nCliente: ${a.attendee_name||customer.name}\nServiço: ${a.service_name}\nQuando: ${day}, às ${hour}\nProfissional: ${pro.name}\nContato do cliente: ${customer.phone}\n\nConfira os detalhes na Agenda do app.`
+  :row.kind==='broadcast'?row.message_text:renderMessage(key,template.text,{cliente:customer.name,barbearia:business?.name||'Machado',servico:a?.service_name,profissional:a?.professional_name,data:date?.toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}),hora:hour,antecedencia:offset%60===0?`${offset/60} horas`:`${offset} minutos`})
  const claim=randomUUID()
- await client.query("update agent_outbox set status='sending',claim_token=$2,integration_id=$3,claimed_at=now(),attempts=attempts+1,message_text=$4,settings_revision=$5,template_revision=$6 where id=$1",[row.id,claim,integration.id,text,cfg.revision,template.revision])
- return {id:row.id,claim_token:claim,kind:row.kind,event_key:row.event_key,reminder_index:row.reminder_index,customer:{name:customer.name,phone:customer.phone},appointment:a?{id:a.id,starts_at:a.starts_at,service_name:a.service_name,professional_name:a.professional_name,status:a.status,revision:a.revision}:null,message_text:text,settings_revision:cfg.revision,template_revision:template.revision}
+ await client.query("update agent_outbox set status='sending',claim_token=$2,integration_id=$3,claimed_at=now(),attempts=attempts+1,message_text=$4,settings_revision=$5,template_revision=$6 where id=$1",[row.id,claim,integration.id,text,cfg.revision,row.kind==='professional_booking'?1:template.revision])
+ return {id:row.id,claim_token:claim,kind:row.kind,event_key:row.event_key,reminder_index:row.reminder_index,customer:{name:customer.name,phone:customer.phone},recipient:pro?{type:'professional',id:pro.id,phone:row.recipient_phone}:undefined,appointment:a?{id:a.id,starts_at:a.starts_at,service_name:a.service_name,professional_name:a.professional_name,status:a.status,revision:a.revision}:null,message_text:text,settings_revision:cfg.revision,template_revision:row.kind==='professional_booking'?1:template.revision}
 }
 export async function reconcileDelivery(client,integration,providerId) {
  const events=(await client.query('select status,occurred_at from agent_delivery_events where integration_id=$1 and provider_message_id=$2 order by occurred_at',[integration.id,providerId])).rows

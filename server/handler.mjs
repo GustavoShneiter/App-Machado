@@ -239,6 +239,15 @@ export default async function handler(req,res) {
         const statement=tableResult?`select coalesce(jsonb_agg(to_jsonb(x)),'[]'::jsonb) as value from public."${name}"(${args}) x`:`select public."${name}"(${args}) as value`
         const closingPreviousCash=name==='office_action'&&params.action==='open_cash'&&(await client.query('select exists(select 1 from cash_sessions where tenant_id=current_business_id() and closed_at is null) as value')).rows[0].value
         let result=(await client.query(statement,keys.map(key=>params[key]))).rows[0]?.value
+        if(name==='save_professional_profile' && result?.id && Object.hasOwn(params.payload??{},'whatsapp_booking_alerts')) {
+          if(typeof params.payload.whatsapp_booking_alerts!=='boolean')throw fail('Confira a opção de avisos do profissional.',400)
+          if(params.payload.whatsapp_booking_alerts){
+            const digits=String(params.payload.phone??'').replace(/\D/g,'').replace(/^55(?=\d{10,11}$)/,'')
+            if(!/^[1-9]\d{9,10}$/.test(digits))throw fail('Para receber avisos, informe o WhatsApp do profissional com DDD.',400)
+          }
+          await client.query('update professionals set whatsapp_booking_alerts=$2 where id=$1',[result.id,params.payload.whatsapp_booking_alerts])
+          if(!params.payload.whatsapp_booking_alerts)await client.query("update agent_outbox set status='suppressed',last_error_code='professional_alerts_disabled' where recipient_professional_id=$1 and kind='professional_booking' and status='pending'",[result.id])
+        }
         if(name==='office_action'&&(params.action==='close_cash'||closingPreviousCash))await captureCashPublication(client)
         if(name==='office_snapshot')result={...result,businessHours:await readBusinessHours(client),slotIntervalMinutes:(await client.query('select slot_interval_minutes from business_settings where id=true')).rows[0]?.slot_interval_minutes??15}
         if(result?.id&&(name==='save_professional_profile'||(name==='office_action'&&params.action==='save_professional'))) {
