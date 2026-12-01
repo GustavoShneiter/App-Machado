@@ -550,7 +550,7 @@ export function Agenda({ professionalOnly = false }: { professionalOnly?: boolea
         {error&&<p className="form-error" role="alert">{error}</p>}
       </div></Modal>}
       {focusedBlock && (
-        <Modal title="Agenda bloqueada" close={() => setFocusedBlock(null)}>
+        <Modal title="Desbloquear horário" close={() => setFocusedBlock(null)}>
           <div className="block-summary">
             <strong>
               {new Date(focusedBlock.starts_at).toLocaleTimeString("pt-BR", {
@@ -570,11 +570,11 @@ export function Agenda({ professionalOnly = false }: { professionalOnly?: boolea
             className="danger-button"
             disabled={busy}
             onClick={async () => {
-              if (window.confirm(focusedBlock.rule_id ? "Excluir toda esta recorrência?" : "Excluir este período de bloqueio?") && await run(focusedBlock.rule_id ? "delete_recurring_block" : "delete_schedule_block", { id: focusedBlock.rule_id ?? focusedBlock.id }))
+              if ((!focusedBlock.rule_id || window.confirm("Desbloquear toda esta recorrência, inclusive os próximos dias?")) && await run(focusedBlock.rule_id ? "delete_recurring_block" : "delete_schedule_block", { id: focusedBlock.rule_id ?? focusedBlock.id }))
                 setFocusedBlock(null);
             }}
           >
-            Liberar horário
+            {focusedBlock.rule_id ? "Desbloquear recorrência" : "Desbloquear horário"}
           </button>
         </Modal>
       )}

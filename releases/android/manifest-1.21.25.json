@@ -1,0 +1,30 @@
+{
+  "date": "2026-12-01",
+  "admin": "1.21.25",
+  "professional": "1.3.24",
+  "backend": "contabo",
+  "changes": [
+    "Toque em horário bloqueado abre a opção Desbloquear horário.",
+    "Horário livre mostra Bloquear horário."
+  ],
+  "artifacts": [
+    {
+      "versionCode": 58,
+      "sha256": "73490d0ab53a6182f0db843859c3de6350430d84c101edba8dce64b93f49225f",
+      "file": "releases/android/Machado-Gestao-v1.21.25.apk",
+      "bytes": 5979373
+    },
+    {
+      "versionCode": 32,
+      "sha256": "171ec74583abf945893abf45be5e11d357cf268c178a50b23c650e5a1ca0cdf7",
+      "file": "releases/android/Machado-Profissional-v1.3.24.apk",
+      "bytes": 5886492
+    }
+  ],
+  "verification": {
+    "adminAndAgendaChecks": "passed",
+    "build": "passed",
+    "apkSignature": "matches prior production certificate for both apps",
+    "physicalDevice": "not tested"
+  }
+}

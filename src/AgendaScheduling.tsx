@@ -15,7 +15,7 @@ export function AgendaCreateModal(props:Props) {
     <div className="slot-choice-actions agenda-create-options">
       <button className="primary" onClick={()=>setKind('appointment')}>Novo agendamento</button>
       <button className="outline" onClick={()=>setKind('fit')}>Criar encaixe</button>
-      <button className="outline" onClick={()=>setKind('block')}>Bloquear agenda</button>
+      <button className="outline" onClick={()=>setKind('block')}>Bloquear horário</button>
       {props.manageBlocks && <button className="outline" onClick={props.manageBlocks}>Ver bloqueios</button>}
     </div>
   </Modal>
