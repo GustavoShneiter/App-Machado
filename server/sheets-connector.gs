@@ -60,6 +60,14 @@ function baseSemVinculoDuplicado(base, key) {
 }
 function destinoPadrao(name, headers) {
   const normalized = normalizar(name);
+  const packageSize = normalized.match(/(?:CONVENIO|PLANO).*?([234])(?:CABELO|CORTE)/);
+  if (packageSize) {
+    const size = Number(packageSize[1]);
+    const legacy = {2:'PLANOPRATA',3:'PLANOOURO',4:'PLANODIAMANTE'}[size];
+    const current = 'CONVENIO' + size + 'CORTES';
+    const existing = headers.find(header => [legacy,current].includes(normalizar(header)));
+    if (existing) return existing;
+  }
   const aliases = {
     CORTEDECABELO: ['CORTE'], CORTEMASCULINO: ['CORTE'], BARBAEXPRESSA: ['BARBAEXPRESS'],
     BARBOTERAPIA: ['BARBA'], ACABAMENTO: ['ACABAMENTO','PEZINHO'],
@@ -148,11 +156,19 @@ function sincronizarPlanilha(connection) {
     if (dataSheet.getMaxRows() < 20000) dataSheet.insertRowsAfter(dataSheet.getMaxRows(), 20000 - dataSheet.getMaxRows());
     const controlSheet = novaAba(book, CONTROL_SHEET, ['Página','Célula','Chave','Base original','Fórmula esperada']);
     const storedControls = controlSheet.getLastRow() > 1 ? controlSheet.getRange(2, 1, controlSheet.getLastRow() - 1, 5).getValues() : [];
-    const controls = storedControls.map(row => row.slice(0,4).concat([JSON.parse(row[4])]));
+    let controls = storedControls.map(row => row.slice(0,4).concat([JSON.parse(row[4])]));
     let controlsDirty=false;
-    const controlsByCell = new Map(controls.map(row => [row[0] + '|' + row[1], row]));
     const totals = new Map(), headersSeen = new Set(), manualCells = [], resumed = [];
     const currentMonth = feed.current_month || feed.starts_on.slice(0,7);
+    // Retire only the current/future months' old adjustment links. Earlier
+    // months stay byte-for-byte as published.
+    const retired = controls.filter(row => String(row[2]).endsWith('|adjustments') && String(row[2]).slice(0,7) >= currentMonth);
+    if (retired.length) {
+      controls = controls.filter(row => !retired.includes(row));
+      controlSheet.getRange(2, 1, storedControls.length, 5).clearContent();
+      salvarControles(controlSheet, controls);
+    }
+    const controlsByCell = new Map(controls.map(row => [row[0] + '|' + row[1], row]));
     // Keep closed months' published contributions byte-for-byte. Catalog and
     // command corrections only affect the current month and future periods.
     if (dataSheet.getLastRow()>1) for (const row of dataSheet.getRange(2,1,dataSheet.getLastRow()-1,2).getValues()) {
@@ -178,10 +194,13 @@ function sincronizarPlanilha(connection) {
       const serviceHeaders = headers.filter((value,index) => value && index >= 4 && (index < productsColumn - 1 || index >= 29));
       serviceHeaders.forEach(header => headersSeen.add(header));
       const adjustmentColumn = totalColumn - 1;
-      if (!headers[adjustmentColumn - 1]) sheet.getRange(3, adjustmentColumn).setValue('AJUSTES DO APP');
+      if (normalizar(headers[adjustmentColumn - 1]) === 'AJUSTESDOAPP') sheet.getRange(3, adjustmentColumn).clearContent();
+      sheet.getRange(4, adjustmentColumn, 31, 1).clearContent();
       const rows = feed.rows.filter(row => row.date.slice(0, 7) === monthKey);
       const sources = feed.catalog.filter(item => !item.key.startsWith('commission:'));
       const columnFor = new Map();
+      const sourcesByColumn = new Map();
+      const legacyKey = {5:'CORTE',6:'BARBA',7:'PLANOPRATA',8:'PLANOOURO',9:'PLANODIAMANTE',10:'ACABAMENTO',11:'BARBAEXPRESS',12:'SOBRANCELHA',13:'DEPILACAO',14:'HIDRATACAO',15:'SELAGEM',16:'RELAXAMENTO',17:'COLORACAO'};
       let lastColumn = Math.max(headers.length, sheet.getLastColumn());
       for (const item of sources) {
         const chosen = feed.mappings[item.key] || destinoPadrao(item.name, serviceHeaders);
@@ -199,22 +218,61 @@ function sincronizarPlanilha(connection) {
         }
         if (col <= 4 || col >= productsColumn && col <= 29)
           throw new Error('O vínculo de ' + item.name + ' precisa apontar para uma coluna de serviço ou plano.');
-        columnFor.set(item.key, {col, key: normalizar(chosen)});
+        const destination = {col, key: legacyKey[col] || normalizar(chosen)};
+        columnFor.set(item.key, destination);
+        if (!sourcesByColumn.has(col)) sourcesByColumn.set(col, []);
+        sourcesByColumn.get(col).push(item);
       }
+      // A prior version created a second column for a plan already represented
+      // by Prata/Ouro/Diamante. Remove only connector-owned duplicate cells.
+      for (const item of sources.filter(value => value.key.startsWith('package:'))) {
+        const destination = columnFor.get(item.key);
+        if (!destination || destination.col < 7 || destination.col > 9) continue;
+        for (let col = totalColumn + 1; col <= headers.length; col++) {
+          if (normalizar(headers[col - 1]) !== normalizar(item.name)) continue;
+          const owned = Array.from({length:31},(_,index) => index + 4).every(row => {
+            const value = values[row - 1]?.[col - 1] ?? '';
+            const formula = formulas[row - 1]?.[col - 1] ?? '';
+            const control = controlsByCell.get(sheet.getSheetId()+'|'+coluna(col)+row);
+            return value === '' || value === 0 || Boolean(formula && control);
+          });
+          if (!owned) continue;
+          sheet.getRange(3,col,32,1).clearContent();
+          const removed = controls.filter(row => Number(row[0]) === sheet.getSheetId() && String(row[1]).match(new RegExp('^'+coluna(col)+'[0-9]+$')));
+          if (removed.length) {
+            controls = controls.filter(row => !removed.includes(row));
+            for (const row of removed) controlsByCell.delete(row[0]+'|'+row[1]);
+            controlSheet.getRange(2,1,storedControls.length,5).clearContent();
+            salvarControles(controlSheet,controls);
+          }
+          headers[col - 1] = '';
+        }
+      }
+      // The price table describes the current catalog; actual monthly totals
+      // below always use the prices charged on each recorded sale.
+      for (const [col, items] of sourcesByColumn) {
+        if (col < 5 || col > 17) continue;
+        const priceRow = col - 3;
+        const samePrice = items.every(item => item.price === items[0].price);
+        const size = col >= 7 && col <= 9 ? col - 5 : null;
+        const label = size ? 'Convênio ' + size + ' cortes' : items.length === 1 ? items[0].name : sheet.getRange(3,col).getValue();
+        if (label) {sheet.getRange(priceRow,1).setValue(label);sheet.getRange(3,col).setValue(label);}
+        if (samePrice) sheet.getRange(priceRow,2).setValue(items[0].price / 100);
+      }
+      // Show the planned four-cut slot without inventing a price or a sale:
+      // this package only gets a price when it exists in the app catalog.
+      if (!sourcesByColumn.has(9)) {sheet.getRange('A6').setValue('Convênio 4 cortes');sheet.getRange('B6').clearContent();sheet.getRange('I3').setValue('Convênio 4 cortes');}
       for (const row of rows) {
         const dateKey = row.date + '|';
         if (row.key === 'products') { add(dateKey + 'products', row.amount / 100); continue; }
         if (row.key === 'discounts') { add(dateKey + 'discounts', row.amount / 100); continue; }
-        if (row.key === 'tips') { add(dateKey + 'adjustments', row.amount / 100); continue; }
+        if (row.key === 'tips') { add(dateKey + 'serviceSales', row.amount / 100); continue; }
         if (row.key.startsWith('commission:')) { add(monthKey + '|commissions', row.amount / 100); continue; }
         const destination = columnFor.get(row.key);
         if (!destination || !catalog.has(row.key)) throw new Error('Configure o vínculo de um serviço removido no aplicativo.');
         add(dateKey + destination.key, row.quantity);
-        // Existing columns still multiply the month's original prices.
-        // This adjustment preserves historical prices and reconciles new actual charges.
-        const templatePrice = destination.col < productsColumn && destination.col >= 5
-          ? numero(values[destination.col - 4]?.[1]) : 0;
-        add(dateKey + 'adjustments', (row.amount - row.quantity * templatePrice * 100) / 100);
+        add(dateKey + 'serviceSales', row.amount / 100);
+        add(monthKey + '|' + destination.key + '|amount', row.amount / 100);
       }
       const desired = new Map();
       const lastDay = new Date(feed.year, month, 0).getDate();
@@ -223,9 +281,12 @@ function sincronizarPlanilha(connection) {
         if (date < feed.starts_on) continue;
         const row = day + 3;
         for (const destination of columnFor.values()) desired.set(coluna(destination.col) + row, {row, col: destination.col, key: date + '|' + destination.key});
-        for (const [col, key] of [[productsColumn,'products'],[discountsColumn,'discounts'],[adjustmentColumn,'adjustments']])
+        for (const [col, key] of [[productsColumn,'products'],[discountsColumn,'discounts']])
           desired.set(coluna(col) + row, {row, col, key: date + '|' + key});
+        desired.set(coluna(totalColumn) + row, {row, col:totalColumn, key:date+'|serviceSales',base:'=R'+row+'+S'+row+'-T'+row});
       }
+      for (const destination of columnFor.values()) if (destination.col >= 5 && destination.col < productsColumn)
+        desired.set(coluna(destination.col)+'35',{row:35,col:destination.col,key:monthKey+'|'+destination.key+'|amount',base:0});
       const commissionRow = values.findIndex(row => row.some(cell => normalizar(cell) === 'COMISSOES'));
       if (commissionRow >= 0) {
         const labelColumn = values[commissionRow].findIndex(cell => normalizar(cell) === 'COMISSOES');
@@ -243,7 +304,7 @@ function sincronizarPlanilha(connection) {
         const originalValue = values[target.row - 1]?.[target.col - 1] ?? '';
         if (!originalFormula && originalValue !== '' && typeof originalValue !== 'number')
           continue; // A note or custom text is a manual field.
-        const base = baseSemVinculoDuplicado(originalFormula || numero(originalValue), target.key);
+        const base = target.base === undefined ? baseSemVinculoDuplicado(originalFormula || numero(originalValue), target.key) : target.base;
         const expected = vinculoFormula(base, target.key, separator);
         const control = [sheet.getSheetId(), a1, target.key, JSON.stringify(base), expected];
         controls.push(control); controlsByCell.set(cellKey, control);
@@ -258,6 +319,10 @@ function sincronizarPlanilha(connection) {
         if (contiguous) sheet.getRange(targets[0].row, col, targets.length, 1).setFormulas(targets.map(target => [target.formula]));
         else for (const target of targets) sheet.getRange(target.row, col).setFormula(target.formula);
       }
+      // Summary revenue follows every sale, including newly added services
+      // and packages outside the original thirteen template columns.
+      const summary = sheet.getRange('S38');
+      if (summary.getFormula() || summary.getValue() === '') summary.setFormula('=V35');
     }
     const data = [...totals].map(([key,value]) => [key, Math.round(value * 100) / 100]);
     if (data.length > 19999) throw new Error('A base desta planilha atingiu o limite. Configure uma planilha para o próximo período.');
