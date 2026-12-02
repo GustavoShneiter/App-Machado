@@ -144,7 +144,7 @@ function sincronizarPlanilha(connection) {
     const feed = requestMachado('feed',undefined,connection);
     if (feed.spreadsheet_id !== connection.spreadsheetId) throw new Error('A conexão aponta para outra planilha.');
     if (!feed.enabled) return;
-    const properties=PropertiesService.getScriptProperties(),cacheKey='sync-'+connection.spreadsheetId;
+    const properties=PropertiesService.getScriptProperties(),cacheKey='sync-v2-'+connection.spreadsheetId;
     if(feed.fingerprint&&properties.getProperty(cacheKey)===feed.fingerprint&&Date.now()-Number(properties.getProperty(cacheKey+'-inspected'))<30*60*1000){
       requestMachado('heartbeat',{},connection);return;
     }
