@@ -144,7 +144,7 @@ function sincronizarPlanilha(connection) {
     const feed = requestMachado('feed',undefined,connection);
     if (feed.spreadsheet_id !== connection.spreadsheetId) throw new Error('A conexão aponta para outra planilha.');
     if (!feed.enabled) return;
-    const properties=PropertiesService.getScriptProperties(),cacheKey='sync-v2-'+connection.spreadsheetId;
+    const properties=PropertiesService.getScriptProperties(),cacheKey='sync-v3-'+connection.spreadsheetId;
     if(feed.fingerprint&&properties.getProperty(cacheKey)===feed.fingerprint&&Date.now()-Number(properties.getProperty(cacheKey+'-inspected'))<30*60*1000){
       requestMachado('heartbeat',{},connection);return;
     }
@@ -196,6 +196,12 @@ function sincronizarPlanilha(connection) {
       const adjustmentColumn = totalColumn - 1;
       if (normalizar(headers[adjustmentColumn - 1]) === 'AJUSTESDOAPP') sheet.getRange(3, adjustmentColumn).clearContent();
       sheet.getRange(4, adjustmentColumn, 31, 1).clearContent();
+      // Keep the retired adjustment column out of sight without shifting formulas.
+      sheet.hideColumns(adjustmentColumn);
+      // The original optional-decimal mask prints a dangling comma in pt-BR.
+      sheet.getRange(4, 5, 31, productsColumn - 5).setNumberFormat('0;-0;;@');
+      sheet.getRange(4, productsColumn, 31, discountsColumn - productsColumn + 1).setNumberFormat('0.00;-0.00;;@');
+      sheet.getRange(4, totalColumn, 31, 1).setNumberFormat('0.00;-0.00;;@');
       const rows = feed.rows.filter(row => row.date.slice(0, 7) === monthKey);
       const sources = feed.catalog.filter(item => !item.key.startsWith('commission:'));
       const columnFor = new Map();
@@ -251,6 +257,7 @@ function sincronizarPlanilha(connection) {
       // The price table describes the current catalog; actual monthly totals
       // below always use the prices charged on each recorded sale.
       for (const [col, items] of sourcesByColumn) {
+        if (col > totalColumn) sheet.getRange(4, col, 31, 1).setNumberFormat('0;-0;;@');
         if (col < 5 || col > 17) continue;
         const priceRow = col - 3;
         const samePrice = items.every(item => item.price === items[0].price);

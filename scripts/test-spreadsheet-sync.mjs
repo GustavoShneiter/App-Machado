@@ -13,11 +13,11 @@ assert.equal(subtractBaseline([],original)[0].quantity,-4)
 // In-memory Sheets adapter. Tests the actual connector code without real accounts.
 let nextId=1
 class Sheet {
- constructor(name){this.name=name;this.id=nextId++;this.rows=1000;this.columns=29;this.cells=new Map()}
+ constructor(name){this.name=name;this.id=nextId++;this.rows=1000;this.columns=29;this.cells=new Map();this.formats=new Map();this.hiddenColumns=new Set()}
  getName(){return this.name} getSheetId(){return this.id}
  getMaxRows(){return this.rows} getMaxColumns(){return this.columns}
  insertRowsAfter(_,count){this.rows+=count} insertColumnsAfter(_,count){this.columns+=count}
- hideSheet(){} setColumnWidth(){}
+ hideSheet(){} hideColumns(column){this.hiddenColumns.add(column)} setColumnWidth(){}
  getLastRow(){return Math.max(1,...[...this.cells.keys()].map(key=>Number(key.split(',')[0])))}
  getLastColumn(){return Math.max(1,...[...this.cells.keys()].map(key=>Number(key.split(',')[1])))}
  getRange(row,col,height=1,width=1){
@@ -34,7 +34,7 @@ class Sheet {
    setValue(value){return this.setValues([[value]])},setFormula(value){return this.setValue(value)},
    setFormulas(values){return this.setValues(values)},
    clearContent(){return this.setValues(Array.from({length:height},()=>Array(width).fill('')))},
-   setBackground(){return this},setFontColor(){return this},setNumberFormat(){return this},
+   setBackground(){return this},setFontColor(){return this},setNumberFormat(format){for(let r=0;r<height;r++)for(let c=0;c<width;c++)sheet.formats.set((row+r)+','+(col+c),format);return this},
   }
  }
  getDataRange(){return this.getRange(1,1,this.getLastRow(),this.getLastColumn())}
@@ -203,6 +203,10 @@ assert.equal(december.getRange('AD3').getValue(),'','Duplicate old plan column i
 assert.equal(december.getRange('AD4').getValue(),'','Duplicate old plan quantity is retired')
 assert.equal(december.getRange('U3').getValue(),'','The adjustment label is retired')
 assert.equal(december.getRange('U4').getValue(),'','The adjustment value is retired')
+assert(december.hiddenColumns.has(21),'The retired adjustment column is hidden')
+assert.equal(december.formats.get('4,5'),'0;-0;;@','Service counts display without a decimal comma')
+assert.equal(december.formats.get('4,18'),'0.00;-0.00;;@','Product revenue displays two decimals')
+assert.equal(december.formats.get('4,22'),'0.00;-0.00;;@','Daily total displays two decimals')
 assert.equal(december.getRange('R4').getValue(),30,'An existing manual product edit remains protected')
 assert.equal(december.getRange('V4').getValue(),658,'Manual product edit affects visible total')
 december.getRange('R4').setFormula(productFormula)
