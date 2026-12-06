@@ -9,7 +9,6 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useOperations } from "./OperationsStore";
 import { useCatalog } from "./CatalogStore";
 import {
-  cashBalance,
   commandServiceValue,
   commandTotal,
   projectedCommandTotal,
@@ -1620,10 +1619,10 @@ export function CashManagement({
     if (
       await run(action, {
         id: dialog === "pay" ? professionalId : active?.id,
-        amount: dialog === "open" ? 0 : Math.round(Number(amount) * 100),
+        amount: dialog === "open" ? 0 : dialog === "close" ? undefined : Math.round(Number(amount) * 100),
         method,
         type,
-        notes,
+        notes: dialog === "close" ? undefined : notes,
         entries: entryIds,
       })
     )
@@ -1657,18 +1656,16 @@ export function CashManagement({
               </p>
             ) : dialog === "open" ? (
               <p>O novo caixa começa zerado. Se houver um caixa aberto, ele será encerrado automaticamente sem contagem física.</p>
+            ) : dialog === "close" ? (
+              <p>Confirmar o fechamento deste caixa?</p>
             ) : (
               <label className="field">
-                <span>
-                  {dialog === "close"
-                      ? "Dinheiro contado no fechamento (R$)"
-                      : "Valor (R$)"}
-                </span>
+                <span>Valor (R$)</span>
                 <input
                   autoFocus
                   required
                   type="number"
-                  min={dialog === "move" ? "0.01" : "0"}
+                  min="0.01"
                   step="0.01"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
@@ -1688,7 +1685,7 @@ export function CashManagement({
             {["pay", "move"].includes(dialog) && (
               <Method value={method} set={setMethod} />
             )}
-            {["close", "move"].includes(dialog) && (
+            {dialog === "move" && (
               <label className="field">
                 <span>Descrição / observação</span>
                 <input
@@ -1698,12 +1695,6 @@ export function CashManagement({
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </label>
-            )}
-            {dialog === "close" && active && (
-              <p>
-                Dinheiro esperado: {money(cashBalance(data, active))}. Pix e
-                cartões ficam separados do dinheiro físico.
-              </p>
             )}
             {error && <p className="form-error">{error}</p>}
             <button className="primary" disabled={busy}>
