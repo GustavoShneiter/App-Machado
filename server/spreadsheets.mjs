@@ -21,10 +21,13 @@ export async function sheetSnapshot(client,year,from,{live=false,closedCash=fals
  const end=(year+1)+'-01-01'
  const items=(await client.query(`select to_char(coalesce(c.occurred_at,a.starts_at,c.created_at) at time zone 'America/Sao_Paulo','YYYY-MM-DD') date,
   case when i.type='product' then 'products' else 'service:'||i.service_id::text end key,
-  sum(i.quantity)::int quantity,sum(i.unit_price_cents::bigint*i.quantity)::bigint amount,min(i.description) name
+  sum(i.quantity)::int quantity,
+  sum(case when r.id is null then i.unit_price_cents::bigint*i.quantity else 0 end)::bigint amount,
+  min(i.description) name
   from command_items i join commands c on c.id=i.command_id left join appointments a on a.id=c.appointment_id
-  where ($5::boolean=false or exists(select 1 from cash_movements cm join cash_sessions cs on cs.id=cm.session_id where cm.command_id=c.id and cs.closed_at is not null and cm.type='sale')) and c.status=any($3::command_status[]) and (a.id is null or a.status<>all($4::appointment_status[]))
-    and not exists(select 1 from package_redemptions r where r.command_item_id=i.id)
+  left join package_redemptions r on r.command_item_id=i.id
+  where ($5::boolean=false or (r.id is not null and c.status='closed') or exists(select 1 from cash_movements cm join cash_sessions cs on cs.id=cm.session_id where cm.command_id=c.id and cs.closed_at is not null and cm.type='sale')) and c.status=any($3::command_status[]) and (a.id is null or a.status<>all($4::appointment_status[]))
+    and (r.id is null or c.status='closed')
     and (coalesce(c.occurred_at,a.starts_at,c.created_at) at time zone 'America/Sao_Paulo')::date >=$1::date
     and (coalesce(c.occurred_at,a.starts_at,c.created_at) at time zone 'America/Sao_Paulo')::date <$2::date
   group by 1,2`,[from,end,live?['open','awaiting_payment','closed']:['awaiting_payment','closed'],live?['cancelled','no_show']:['scheduled','confirmed','arrived','in_service','cancelled','no_show'],closedCash])).rows
