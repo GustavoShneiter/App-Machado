@@ -1,7 +1,7 @@
 {
   "name": "barbearia-machado",
   "private": true,
-  "version": "1.21.25",
+  "version": "1.21.26",
   "type": "module",
   "scripts": {
     "dev": "vite",
