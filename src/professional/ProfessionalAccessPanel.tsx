@@ -3,10 +3,10 @@ import { CheckCircle2, Copy, Eye, EyeOff, KeyRound } from 'lucide-react'
 import { apiRequest } from '../dataClient'
 import { copyText } from '../deviceTools'
 import { Modal } from '../ManagementPages'
-import { publicSiteUrl } from '../runtime'
+import { professionalSiteUrl } from '../runtime'
 import type { ProfessionalAccount, ProfessionalCredential } from './types'
 
-export const professionalPortal = publicSiteUrl + '/profissional'
+export const professionalPortal = professionalSiteUrl + '/profissional'
 export function LoginFields({ email, password, confirm, change, existing = false }: {
   email: string; password: string; confirm: string; change: (values: { email?: string; password?: string; confirm?: string }) => void; existing?: boolean
 }) {

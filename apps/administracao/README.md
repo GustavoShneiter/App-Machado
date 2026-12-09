@@ -1,7 +1,7 @@
 # Machado Gestão 1.21.10 — Administração
 
-- [Web admin para PC](https://app-machado.45-140-203-243.sslip.io/admin).
-- [Versão web / iPhone com a interface do Android](https://app-machado.45-140-203-243.sslip.io/app).
+- [Web admin para PC](https://gestao-machado.45-140-203-243.sslip.io/admin).
+- [Versão web / iPhone com a interface do Android](https://gestao-machado.45-140-203-243.sslip.io/app).
 - [Android 1.21.10](https://raw.githubusercontent.com/GustavoShneiter/App-Machado/main/releases/android/Machado-Gestao-v1.21.10.apk). Novos APKs assinados, verificados localmente no Defender sem ameaças detectadas. As versões anteriores Gestão 1.21.0 e Profissional 1.3.0 continuam suspensas..
 - [Guia da atualização](../../docs/ENTREGA-1.19.10.md).
 

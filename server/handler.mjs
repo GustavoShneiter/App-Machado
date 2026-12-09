@@ -77,7 +77,10 @@ export default async function handler(req,res) {
   if(req.method==='OPTIONS') { res.statusCode=origin && !origins.includes(origin)?403:204; res.end(); return }
   try {
     if(origin && !origins.includes(origin)) throw fail('Origem não permitida.',403)
-    const base=process.env.AUTH_BASE_URL || 'http://127.0.0.1:3000'
+    const canonicalBase=process.env.AUTH_BASE_URL || 'http://127.0.0.1:3000'
+    const requestHost=String(req.headers.host||'')
+    const browserBase=requestHost ? `https://${requestHost}` : canonicalBase
+    const base=origins.includes(browserBase) ? browserBase : canonicalBase
     const url=new URL(req.url,base)
     const routedPath=url.searchParams.get('route')
     if(routedPath){url.pathname=`/api/${routedPath}`;url.searchParams.delete('route')}

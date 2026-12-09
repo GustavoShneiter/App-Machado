@@ -26,13 +26,17 @@ services:
     build:
       context: ./source
       dockerfile: deploy/Dockerfile
-      args: {PUBLIC_SITE_URL: 'https://app-machado.45-140-203-243.sslip.io'}
+      args:
+        PUBLIC_SITE_URL: 'https://app-machado.45-140-203-243.sslip.io'
+        MANAGEMENT_SITE_URL: 'https://gestao-machado.45-140-203-243.sslip.io'
+        PROFESSIONAL_SITE_URL: 'https://profissionais-machado.45-140-203-243.sslip.io'
     container_name: machado-app-web
     restart: unless-stopped
     env_file:
       - {path: ./private/app.env, format: raw}
     environment:
       DATABASE_SSL_CA_FILE: /run/secrets/database-ca
+      WEB_ORIGINS: 'https://gestao-machado.45-140-203-243.sslip.io,https://profissionais-machado.45-140-203-243.sslip.io'
     secrets: [database-ca]
     volumes: [app-data:/var/lib/machado]
     networks: [database, edge]

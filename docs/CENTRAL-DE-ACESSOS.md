@@ -12,10 +12,10 @@
 
 | Destino | Link |
 |---|---|
-| Painel web para PC | [Machado Gestão no computador](https://app-machado.45-140-203-243.sslip.io/admin) |
-| Aplicativo web, mesma interface do Android | [Machado Gestão](https://app-machado.45-140-203-243.sslip.io/app) |
-| Versão para iPhone pelo Safari | [Abrir no iPhone](https://app-machado.45-140-203-243.sslip.io/app) |
-| Instruções de instalação no iPhone | [Adicionar à Tela de Início](https://app-machado.45-140-203-243.sslip.io/app/instalar) |
+| Painel web para PC | [Machado Gestão no computador](https://gestao-machado.45-140-203-243.sslip.io/admin) |
+| Aplicativo web, mesma interface do Android | [Machado Gestão](https://gestao-machado.45-140-203-243.sslip.io/app) |
+| Versão para iPhone pelo Safari | [Abrir no iPhone](https://gestao-machado.45-140-203-243.sslip.io/app) |
+| Instruções de instalação no iPhone | [Adicionar à Tela de Início](https://gestao-machado.45-140-203-243.sslip.io/app/instalar) |
 
 A edição administrativa web e a edição para iPhone usam o mesmo endereço. No iPhone, o Safari permite adicionar o ícone à Tela de Início. O Android administrativo 1.21.7 também usa login individual. [Baixar Machado Gestão](https://github.com/GustavoShneiter/App-Machado/raw/refs/heads/main/releases/android/Machado-Gestao-v1.21.7.apk).
 
@@ -23,8 +23,8 @@ A edição administrativa web e a edição para iPhone usam o mesmo endereço. N
 
 | Destino | Link único para toda a equipe |
 |---|---|
-| Web / iPhone | [Machado Profissional](https://app-machado.45-140-203-243.sslip.io/profissional) |
-| Instalação no iPhone | [Adicionar à Tela de Início](https://app-machado.45-140-203-243.sslip.io/profissional/instalar) |
+| Web / iPhone | [Machado Profissional](https://profissionais-machado.45-140-203-243.sslip.io/profissional) |
+| Instalação no iPhone | [Adicionar à Tela de Início](https://profissionais-machado.45-140-203-243.sslip.io/profissional/instalar) |
 
 **Android profissional:** [baixar Machado Profissional 1.3.8](https://github.com/GustavoShneiter/App-Machado/raw/refs/heads/main/releases/android/Machado-Profissional-v1.3.8.apk). É o mesmo APK para a equipe; cada profissional entra com a própria conta. A conta administrativa permanece no aplicativo Machado Gestão.
 

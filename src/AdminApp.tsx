@@ -28,7 +28,7 @@ import {
   ClipboardList,
   Plus,
 } from "lucide-react";
-import { bookingSiteUrl, appVersion, publicSiteUrl } from "./runtime";
+import { bookingSiteUrl, appVersion, managementSiteUrl } from "./runtime";
 import { useCatalog } from './CatalogStore';
 import { RefreshGesture } from './RefreshGesture';
 import { AdminReports } from './reports/AdminReports';
@@ -373,8 +373,8 @@ function SettingsPage() {
         </div>
         <h3>Acesso administrativo</h3>
         <div className="admin-web-versions" aria-label="Versões web da administração">
-          <a className="outline" href={`${publicSiteUrl}/admin`} target="_blank" rel="noreferrer"><span><strong>Versão web admin</strong><small>Computador</small></span><ArrowRight size={18} /></a>
-          <a className="outline" href={`${publicSiteUrl}/app`} target="_blank" rel="noreferrer"><span><strong>Versão web</strong><small>Celular e iPhone</small></span><ArrowRight size={18} /></a>
+          <a className="outline" href={`${managementSiteUrl}/admin`} target="_blank" rel="noreferrer"><span><strong>Versão web admin</strong><small>Computador</small></span><ArrowRight size={18} /></a>
+          <a className="outline" href={`${managementSiteUrl}/app`} target="_blank" rel="noreferrer"><span><strong>Versão web</strong><small>Celular e iPhone</small></span><ArrowRight size={18} /></a>
         </div>
         <details className="admin-install-help"><summary>Adicionar ao iPhone</summary><p>No Safari, use Compartilhar → Adicionar à Tela de Início. Entre com o e-mail e a senha da sua unidade.</p></details>
         <p className="admin-version">Versão {appVersion}</p>

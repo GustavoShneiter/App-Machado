@@ -1,0 +1,15 @@
+# Keep the existing booking site block unchanged. Add these two blocks to
+# /opt/machado/config/Caddyfile on the Contabo server.
+gestao-machado.45-140-203-243.sslip.io {
+    encode gzip
+    @root path /
+    redir @root /admin 302
+    reverse_proxy machado-app-web:3000
+}
+
+profissionais-machado.45-140-203-243.sslip.io {
+    encode gzip
+    @root path /
+    redir @root /profissional 302
+    reverse_proxy machado-app-web:3000
+}

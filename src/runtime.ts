@@ -5,7 +5,9 @@ export const professionalVersion = '1.3.24'
 export const professionalApkUrl = `https://raw.githubusercontent.com/GustavoShneiter/App-Machado/main/releases/android/Machado-Profissional-v${professionalVersion}.apk`
 export const appVersion = import.meta.env.VITE_APP_EDITION === 'professional' ? professionalVersion : '1.21.25'
 export const publicSiteUrl = import.meta.env.VITE_PUBLIC_SITE_URL || 'https://app-machado.45-140-203-243.sslip.io'
-export const bookingSiteUrl = Capacitor.isNativePlatform() || typeof window === 'undefined' ? publicSiteUrl : window.location.origin
+export const bookingSiteUrl = publicSiteUrl
+export const managementSiteUrl = import.meta.env.VITE_MANAGEMENT_SITE_URL || 'https://gestao-machado.45-140-203-243.sslip.io'
+export const professionalSiteUrl = import.meta.env.VITE_PROFESSIONAL_SITE_URL || 'https://profissionais-machado.45-140-203-243.sslip.io'
 
 export function publicUnitSlug() {
   if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return ''

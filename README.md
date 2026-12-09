@@ -3,9 +3,9 @@
 Gestão, agendamento e acompanhamento da equipe da Barbearia Machado. React/Vite, aplicativos Capacitor, API Node na Contabo, PostgreSQL 18, Better Auth e armazenamento persistente. Administração 1.21.7; Profissional 1.3.8.
 
 - [Site e agendamento](https://app-machado.45-140-203-243.sslip.io/).
-- [Administração no PC](https://app-machado.45-140-203-243.sslip.io/admin).
-- [Administração web / iPhone, com a interface do Android](https://app-machado.45-140-203-243.sslip.io/app).
-- [Profissionais web / iPhone](https://app-machado.45-140-203-243.sslip.io/profissional).
+- [Gestão no PC](https://gestao-machado.45-140-203-243.sslip.io/admin).
+- [Gestão web / iPhone](https://gestao-machado.45-140-203-243.sslip.io/app).
+- [Profissionais web / iPhone](https://profissionais-machado.45-140-203-243.sslip.io/profissional).
 - [Central de links e downloads](docs/CENTRAL-DE-ACESSOS.md).
 - [Migração, backups e operação](docs/MIGRACAO-CONTABO-2026-11-18.md).
 - Agente WhatsApp: tempos, textos e automações em Menu → Agente WhatsApp. Integração por API restrita, com banco separado do agente.

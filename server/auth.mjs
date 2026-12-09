@@ -6,6 +6,9 @@ import { pool } from './db.mjs'
 
 export const origins = ['https://localhost', 'capacitor://localhost']
 if(process.env.AUTH_BASE_URL)origins.push(new URL(process.env.AUTH_BASE_URL).origin)
+for(const value of (process.env.WEB_ORIGINS||'').split(',')) {
+  if(value.trim()) origins.push(new URL(value.trim()).origin)
+}
 if (process.env.NODE_ENV !== 'production') origins.push('http://localhost:5173', 'http://127.0.0.1:5173', 'http://127.0.0.1:5188', 'http://127.0.0.1:3000')
 
 export const authOptions = {
