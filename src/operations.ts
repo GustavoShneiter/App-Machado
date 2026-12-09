@@ -29,6 +29,7 @@ export const commandTotal = (state: Operations, command: Command) => {
   return Math.max(0,state.items.filter(i => i.command_id === command.id && !redeemed.has(i.id)).reduce((s, i) => s + i.unit_price_cents * i.quantity, 0) - command.discount_cents + command.surcharge_cents)
 }
 export const commandServiceValue = (state: Operations, command: Command) => state.items.filter(i => i.command_id === command.id).reduce((s, i) => s + i.unit_price_cents * i.quantity, 0) - command.discount_cents + command.surcharge_cents
+export const commandGrossItemsValue = (state: Operations, command: Command) => state.items.filter(i => i.command_id === command.id).reduce((s, i) => s + i.unit_price_cents * i.quantity, 0)
 export function appointmentPlan(state: Operations, appointment: Appointment) {
   return state.packageSales.find(sale=>sale.customer_id===appointment.customer_id&&sale.status==='active'&&sale.balances.some(b=>b.service_id===appointment.service_id&&b.remaining>0));
 }

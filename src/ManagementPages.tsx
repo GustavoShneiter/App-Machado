@@ -10,6 +10,7 @@ import { useOperations } from "./OperationsStore";
 import { useCatalog } from "./CatalogStore";
 import {
   commandServiceValue,
+  commandGrossItemsValue,
   commandTotal,
   projectedCommandTotal,
   dateTime,
@@ -1017,8 +1018,8 @@ export function Orders({
               </button>
               <div className="command-card-footer">
                 <div className="command-card-value">
-                  <strong>{money(packageInfo ? commandServiceValue(data,c) : total)}</strong>
-                  {packageInfo&&<small>{packageInfo.redeemed?'Sessão do plano':'Plano disponível'} · {money(total)} a receber</small>}
+                  <strong>{money(packageInfo ? commandGrossItemsValue(data,c) : total)}</strong>
+                  {packageInfo&&<small>Itens · {c.discount_cents>0?`− ${money(c.discount_cents)} de desconto · `:''}{money(total)} a receber</small>}
                 </div>
                 <div>
                   {c.status === "open" && a && (
@@ -1162,7 +1163,7 @@ export function Orders({
           );
           const packageInfo = commandPackage(data, command);
           const total = projectedCommandTotal(data, command);
-          const serviceValue = commandServiceValue(data,command);
+          const grossItemsValue = commandGrossItemsValue(data,command);
           return (
             <Modal title="Comanda" close={() => setDetails("")}>
               {command.status==='closed'&&<button className="outline" disabled={busy} onClick={async()=>{if(window.confirm('Reabrir para editar? O recebimento anterior será estornado no caixa aberto, preservando o histórico. Após editar, registre novamente o pagamento.'))await run('reopen_command',{id:command.id})}}>Reabrir comanda</button>}
@@ -1180,7 +1181,7 @@ export function Orders({
                       : [command.attendee_name??data.customers.find(c=>c.id===command.customer_id)?.name,commandTeam.find(p=>p.id===command.professional_id)?.name].filter(Boolean).join(" · ")}
                   </p>
                 </div>
-                <div className="command-detail-total"><strong>{money(packageInfo?serviceValue:total)}</strong><small>{packageInfo?`Valor do atendimento · ${money(total)} a receber`:'A receber'}</small></div>
+                <div className="command-detail-total"><strong>{money(packageInfo?grossItemsValue:total)}</strong><small>{packageInfo?`Valor dos itens · ${money(total)} a receber`:'A receber'}</small></div>
               </div>
               {packageInfo && (
                 <div
@@ -1318,7 +1319,7 @@ export function Orders({
                   <Empty>Inclua serviços ou produtos para continuar.</Empty>
                 )}
               </section>
-              {professionalOnly && (command.discount_cents > 0 || command.surcharge_cents > 0) && <div className="command-items">
+              {(command.discount_cents > 0 || command.surcharge_cents > 0) && <div className="command-items">
                 {command.discount_cents > 0 && <div><span>Desconto</span><strong>− {money(command.discount_cents)}</strong></div>}
                 {command.surcharge_cents > 0 && <div><span>Gorjeta</span><strong>+ {money(command.surcharge_cents)}</strong></div>}
               </div>}
