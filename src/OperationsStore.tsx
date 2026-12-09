@@ -115,6 +115,8 @@ export function OperationsProvider({ children, professionalId }: { children: Rea
           ? await backend.rpc('record_package_visit',{payload})
           : action === "reopen_command"
           ? await backend.rpc('reopen_command',{command_id:String(payload.id??'')})
+          : action === "apply_package_session_to_item"
+          ? await backend.rpc('apply_package_session_to_item',{command_item_id:String(payload.item_id??''),package_sale_id:String(payload.sale_id??'')})
           : action === "create_recurring_block"
           ? await backend.rpc('create_recurring_schedule_block', { payload: payload.payload })
           : action === "delete_recurring_block"

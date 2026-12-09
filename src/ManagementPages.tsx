@@ -1297,6 +1297,8 @@ export function Orders({
                     <strong>
                       {money(item.unit_price_cents * item.quantity)}
                     </strong>
+                    {data.packageRedemptions.some(row=>row.command_item_id===item.id) && <small>Sessão do pacote</small>}
+                    {canEdit && command.status==='awaiting_payment' && item.type==='service' && item.quantity===1 && !data.packageRedemptions.some(row=>row.command_item_id===item.id) && data.packageSales.filter(sale=>sale.customer_id===command.customer_id && sale.status==='active' && sale.balances.some(balance=>balance.remaining>0 && (balance.service_id===item.service_id || (sale.package_name.toLocaleLowerCase('pt-BR').startsWith('convenio machado') && /barbo.*terapia/i.test(item.description))))).map(sale=><button key={sale.id} className="text-button command-package-apply" type="button" disabled={busy} onClick={()=>void run('apply_package_session_to_item',{command_id:command.id,item_id:item.id,sale_id:sale.id})}>Usar sessão do pacote {sale.package_name} · {money(Math.round(sale.amount_cents/sale.balances.reduce((sum,b)=>sum+b.total,0)))}</button>)}
                     {professionalOnly && itemEditable(item) && item.type === 'service' && <button className="text-button" type="button" disabled={busy} onClick={()=>{setEditingService(item.id);setServiceId(item.service_id??'');setServicePrice(String(item.unit_price_cents/100));setCommandAction('edit-service')}}>Editar serviço</button>}
                     {(manualOpen || (professionalOnly && itemEditable(item))) && (
                       <button

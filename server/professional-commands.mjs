@@ -1,7 +1,7 @@
 // Called only inside the authenticated professional transaction (unit RLS stays active).
 const fail=(message,status=400)=>Object.assign(new Error(message),{status})
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
-export const commandActions=new Set(['reopen_command','add_command_service','edit_command_service','add_command_product','set_command_adjustments','remove_command_item','delete_command','receive','close_package_command','mark_command_ready'])
+export const commandActions=new Set(['reopen_command','apply_package_session_to_item','add_command_service','edit_command_service','add_command_product','set_command_adjustments','remove_command_item','delete_command','receive','close_package_command','mark_command_ready'])
 
 async function addProduct(client, professionalId, command, payload) {
  const commandId=command.id
@@ -94,6 +94,12 @@ export async function professionalCommandAction(client,id,action,payload) {
  await client.query('select pg_advisory_xact_lock(hashtextextended($1,17))',[group.group_id])
  const command=(await client.query(ownCommands+' and c.id=$2 for update of c',[id,commandId])).rows[0]
  if(!command||!(await client.query(ownCommands+' and c.id=$2',[id,commandId])).rowCount)throw fail('Este atendimento não está disponível no seu acesso. Procure a gestão.',403)
+ if(action==='apply_package_session_to_item'){
+  if(!uuid(payload.item_id)||!uuid(payload.sale_id))throw fail('Escolha um serviço e um plano válidos.')
+  const item=(await client.query('select id from command_items where id=$1 and command_id=$2 and professional_id=$3',[payload.item_id,commandId,id])).rows[0]
+  if(!item)throw fail('Serviço não encontrado neste atendimento.',403)
+  return (await client.query('select apply_package_session_to_item($1,$2) result',[item.id,payload.sale_id])).rows[0].result
+ }
  if(['receive','close_package_command'].includes(action)&&command.status==='closed')return {id:command.id,already_received:true}
  if(!['open','awaiting_payment'].includes(command.status))throw fail('Este atendimento já foi encerrado. Procure a gestão.')
  if(command.status==='open'&&(receiving||action==='close_package_command'))throw fail('Finalize o atendimento antes de receber.')

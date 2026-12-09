@@ -17,7 +17,7 @@ import {businessHours,readBusinessHours} from './business-hours.mjs'
 
 const publicRpcs = new Set(['public_booking_slots','public_available_slots','create_public_appointment'])
 const rpcArguments = {
-  record_package_visit:['payload'],reopen_command:['command_id'],
+  record_package_visit:['payload'],reopen_command:['command_id'],apply_package_session_to_item:['command_item_id','package_sale_id'],
   public_booking_slots: ['chosen_service','booking_day','preferred_professional'], public_available_slots: ['chosen_service','booking_day','preferred_professional'],
   create_public_appointment: ['customer_name','customer_phone','chosen_service','chosen_professional','start_time','terms_accepted'],
   office_action: ['action','payload'], office_snapshot: [], can_access_admin: [],
