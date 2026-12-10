@@ -24,7 +24,7 @@ try {
   await page.goto('http://127.0.0.1:5195/admin/agente')
   await page.getByRole('heading',{name:'Integração pausada',exact:true}).waitFor()
   const choose=async name=>width<=700? page.getByLabel('Configurações',{exact:true}).selectOption({label:name}):page.getByRole('button',{name,exact:true}).click()
-  for(const name of ['Visão geral','Atendimento','Confirmações','Lembretes','Aniversário e retorno','Textos','Atividade']) {
+  for(const name of ['Visão geral','Atendimento','Confirmações','Lembretes','Aniversário e retorno','Textos','Atividade','Pós-atendimento']) {
    await choose(name)
    assert.equal(await page.evaluate(()=>globalThis.document.documentElement.scrollWidth>globalThis.innerWidth+1),false,`${width} ${name}: overflow`)
   }
@@ -41,6 +41,16 @@ try {
   await page.getByRole('button',{name:'Salvar configurações',exact:true}).click()
   await page.getByText('Configurações salvas. Envios em andamento podem concluir com a configuração anterior.').waitFor()
   assert.equal(config.reactivation_days,20)
+  await choose('Pós-atendimento')
+  await page.getByRole('switch',{name:'Enviar após atendimento concluído'}).check()
+  await page.getByLabel('Dias depois da visita').fill('2')
+  await page.getByLabel('Quem recebe').selectOption('first')
+  await page.getByLabel('Link de avaliação no Google (opcional)').fill('https://example.org/avaliar')
+  await page.getByRole('button',{name:'Salvar configurações',exact:true}).click()
+  await page.getByText('Configurações salvas. Envios em andamento podem concluir com a configuração anterior.').waitFor()
+  assert.equal(config.post_visit_days_after,2)
+  assert.equal(config.post_visit_audience,'first')
+  assert.equal(config.post_visit_google_url,'https://example.org/avaliar')
   await page.screenshot({path:'.private/screenshots/agent-return-'+width+'.png',fullPage:true})
   await choose('Textos')
   await page.getByLabel('Texto (').count().catch(()=>0)
@@ -52,5 +62,5 @@ try {
   assert.deepEqual(errors,[])
   await page.close()
  }
- console.log('PASS: 390/768/1440px, seven sections, save delay and template preview; no runtime errors or horizontal overflow.')
+ console.log('PASS: 390/768/1440px, nine sections, post-visit controls, save delay and template preview; no runtime errors or horizontal overflow.')
 }finally{await browser.close()}

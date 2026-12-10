@@ -4,9 +4,10 @@ import { defaultConfig,validateConfig,cleanPhone,actions,fail } from '../shared/
 export async function settings(client,lock=false) {
  if(lock)await client.query('insert into agent_settings(config) values($1) on conflict(tenant_id) do nothing',[defaultConfig()])
  const row=(await client.query('select config,revision,updated_at from agent_settings'+(lock?' for update':''))).rows[0]
- return {config:{...defaultConfig(),...(row?.config??{})},revision:row?.revision??1,updated_at:row?.updated_at??null}
+ const defaults=defaultConfig(),saved=row?.config??{}
+ return {config:{...defaults,...saved,message_templates:{...defaults.message_templates,...(saved.message_templates??{})}},revision:row?.revision??1,updated_at:row?.updated_at??null}
 }
-export const effectiveSettings=row=>({...row.config,assistant_enabled:process.env.AGENT_ENABLED==='true'&&row.config.assistant_enabled,confirmations_enabled:process.env.AGENT_ENABLED==='true'&&row.config.confirmations_enabled,professional_notifications_enabled:process.env.AGENT_ENABLED==='true'&&row.config.professional_notifications_enabled,reminders_enabled:process.env.AGENT_ENABLED==='true'&&row.config.reminders_enabled,birthday_enabled:process.env.AGENT_ENABLED==='true'&&row.config.birthday_enabled,reactivation_enabled:process.env.AGENT_ENABLED==='true'&&row.config.reactivation_enabled,revision:row.revision,updated_at:row.updated_at})
+export const effectiveSettings=row=>({...row.config,assistant_enabled:process.env.AGENT_ENABLED==='true'&&row.config.assistant_enabled,confirmations_enabled:process.env.AGENT_ENABLED==='true'&&row.config.confirmations_enabled,professional_notifications_enabled:process.env.AGENT_ENABLED==='true'&&row.config.professional_notifications_enabled,reminders_enabled:process.env.AGENT_ENABLED==='true'&&row.config.reminders_enabled,birthday_enabled:process.env.AGENT_ENABLED==='true'&&row.config.birthday_enabled,reactivation_enabled:process.env.AGENT_ENABLED==='true'&&row.config.reactivation_enabled,post_visit_enabled:process.env.AGENT_ENABLED==='true'&&row.config.post_visit_enabled,revision:row.revision,updated_at:row.updated_at})
 export async function administrativeAgent(client,path,method,body,user) {
  const write=method==='POST';
  if(path==='broadcast') {
@@ -35,6 +36,7 @@ export async function administrativeAgent(client,path,method,body,user) {
   await client.query("update agent_outbox set status='suppressed',last_error_code='expired' where status='pending' and expires_at<=now()")
   const result=(await client.query('update agent_settings set config=$1,revision=revision+1,updated_by=$2,updated_at=now() returning config,revision,updated_at',[config,user.id])).rows[0]
   if(!config.professional_notifications_enabled)await client.query("update agent_outbox set status='suppressed',last_error_code='professional_alerts_disabled' where kind='professional_booking' and status='pending'")
+  if(!config.post_visit_enabled)await client.query("update agent_outbox set status='suppressed',last_error_code='post_visit_disabled' where kind='post_visit' and status='pending'")
   // Only pending jobs may change scheduling. Claims and terminal records are immutable.
   await client.query(`update agent_outbox j set due_at=a.notification_cycle_at+make_interval(mins=>$1),available_at=a.notification_cycle_at+make_interval(mins=>$1)
    from appointments a where j.appointment_id=a.id and j.kind='confirmation' and j.status='pending'`,[config.confirmation_delay_minutes])

@@ -268,6 +268,31 @@ try {
    assert.equal((await c.query("select count(*)::int n from agent_outbox where appointment_id=$1 and kind='professional_booking'",[third.id])).rows[0].n,0)
   })
   await scoped(1,async c=>assert.equal((await c.query("select count(*)::int n from agent_outbox where kind='professional_booking'")).rows[0].n,0))
+  await scoped(0,async c=>{
+   await c.query("update agent_outbox set status='suppressed' where status='pending'")
+   const before=await administrativeAgent(c,'settings','GET',{}, {id:user,role:'owner'})
+   const {revision,updated_at,...input}=before;void updated_at
+   const cfg=await administrativeAgent(c,'settings','POST',{...input,professional_notifications_enabled:false,post_visit_enabled:true,post_visit_days_after:1,post_visit_send_hour:10,post_visit_audience:'all',post_visit_google_url:'https://example.org/avaliar',post_visit_booking_url:'https://example.org/agendar',campaign_start_hour:0,campaign_end_hour:24,expected_revision:revision},{id:user,role:'owner'})
+   assert(cfg.post_visit_started_at)
+   const person=(await c.query("insert into customers(name,phone) values('Visita QA','45999997777') returning id")).rows[0].id
+   await c.query("insert into agent_contacts(phone,marketing_opt_in,opted_out) values('45999997777',true,false)")
+   const old=(await c.query("insert into commands(customer_id,professional_id,occurred_at,status,closed_at) values($1,$2,((now() at time zone 'America/Sao_Paulo')::date-1+interval '12 hours') at time zone 'America/Sao_Paulo','closed',$3::timestamptz-interval '1 day') returning id",[person,pro,cfg.post_visit_started_at])).rows[0].id
+   await c.query("insert into command_items(command_id,type,service_id,professional_id,description,unit_price_cents) values($1,'service',$2,$3,'Corte',4000)",[old,service,pro])
+   assert.equal((await enqueueCampaigns(c,cfg)).queued,0,'a visit closed before activation cannot be sent')
+   const fresh=(await c.query("insert into commands(customer_id,professional_id,occurred_at,status,closed_at) values($1,$2,((now() at time zone 'America/Sao_Paulo')::date-1+interval '13 hours') at time zone 'America/Sao_Paulo','closed',clock_timestamp()+interval '1 second') returning id",[person,pro])).rows[0].id
+   await c.query("insert into command_items(command_id,type,service_id,professional_id,description,unit_price_cents) values($1,'service',$2,$3,'Corte',4000)",[fresh,service,pro])
+   assert.equal((await enqueueCampaigns(c,cfg)).queued,1)
+   assert.equal((await enqueueCampaigns(c,cfg)).queued,0,'one message per customer and visit day')
+   const claimed=await agentAction(c,'claim_notification',{},integration)
+   assert.equal(claimed.kind,'post_visit')
+   assert.match(claimed.message_text,/Visita QA.*https:\/\/example.org\/avaliar.*https:\/\/example.org\/agendar/s)
+   assert.equal(claimed.customer.phone,'45999997777')
+   await agentAction(c,'ack_notification',{id:claimed.id,claim_token:claimed.claim_token,status:'sent',provider_message_id:'post-visit-provider'},integration)
+   const context=await customerContext(c,{phone:'45999997777'})
+   assert.match(context.recent_post_visit.message_text,/Visita QA/)
+   assert.equal((await c.query("select count(*)::int n from agent_outbox where kind='post_visit' and customer_id=$1",[person])).rows[0].n,1)
+  })
+  await scoped(1,async c=>assert.equal((await c.query("select count(*)::int n from agent_outbox where kind='post_visit'")).rows[0].n,0))
   await scoped(0,c=>c.query('update agent_integrations set active=false where id=$1',[integration.id]))
   await assert.rejects(call('capabilities'),e=>e.status===401)
   console.log('PASS: full schema migrations, tenant isolation, settings conflicts, queue snapshots, callback-before-ack, repeat ack, revision/cancellation, consent and template validation. No production fixtures.')
