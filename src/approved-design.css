@@ -379,3 +379,16 @@ body:has(.machado-ui){background:#f7f8fa;color:#1c2925;overscroll-behavior-y:aut
   text-align: left;
   white-space: normal;
 }
+/* The desktop navigation keeps the user's preferred width between visits. */
+.machado-ui.admin-app .sidebar-collapse-toggle{display:flex;align-items:center;gap:10px;min-height:42px;margin:20px 8px 0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:white;color:var(--green);font-size:12px;font-weight:700}
+.machado-ui.admin-app .sidebar-collapse-toggle:hover{background:var(--mint)}
+.machado-ui.admin-app .sidebar>.outline{display:flex;align-items:center;justify-content:center;gap:8px}
+@media(min-width:1051px){
+ .machado-ui.admin-app.sidebar-collapsed .sidebar{width:76px;padding-left:10px;padding-right:10px}
+ .machado-ui.admin-app.sidebar-collapsed .main{margin-left:76px}
+ .machado-ui.admin-app.sidebar-collapsed .sidebar .brand{justify-content:center;padding:0}
+ .machado-ui.admin-app.sidebar-collapsed .sidebar .brand>span,.machado-ui.admin-app.sidebar-collapsed .sidebar nav a span,.machado-ui.admin-app.sidebar-collapsed .sidebar>.outline span,.machado-ui.admin-app.sidebar-collapsed .sidebar-collapse-toggle span{display:none}
+ .machado-ui.admin-app.sidebar-collapsed .sidebar-collapse-toggle{justify-content:center;margin-left:0;margin-right:0}
+ .machado-ui.admin-app.sidebar-collapsed .sidebar nav a{justify-content:center;padding:11px}
+}
+@media(max-width:1050px){.machado-ui.admin-app .sidebar-collapse-toggle{display:none}}

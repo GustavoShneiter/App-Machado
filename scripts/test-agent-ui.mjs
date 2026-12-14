@@ -23,6 +23,15 @@ try {
   })
   await page.goto('http://127.0.0.1:5195/admin/agente')
   await page.getByRole('heading',{name:'Integração pausada',exact:true}).waitFor()
+  if(width===1440){
+   assert.equal(await page.locator('aside.sidebar').getByRole('link',{name:'Pacotes'}).count(),1)
+   assert.equal(await page.locator('aside.sidebar').getByRole('link',{name:'Agente WhatsApp'}).count(),0)
+   await page.getByRole('button',{name:'Recolher menu lateral'}).click()
+   assert.equal(await page.locator('.admin-app.sidebar-collapsed').count(),1)
+   assert.equal(await page.evaluate(()=>localStorage.getItem('machado:sidebar-collapsed')),'true')
+   await page.getByRole('button',{name:'Expandir menu lateral'}).click()
+   assert.equal(await page.locator('.admin-app.sidebar-collapsed').count(),0)
+  }
   const choose=async name=>width<=700? page.getByLabel('Configurações',{exact:true}).selectOption({label:name}):page.getByRole('button',{name,exact:true}).click()
   for(const name of ['Visão geral','Atendimento','Confirmações','Lembretes','Aniversário e retorno','Textos','Atividade','Pós-atendimento']) {
    await choose(name)
@@ -53,6 +62,9 @@ try {
   assert.equal(config.post_visit_google_url,'https://example.org/avaliar')
   await page.screenshot({path:'.private/screenshots/agent-return-'+width+'.png',fullPage:true})
   await choose('Textos')
+  await page.getByRole('combobox',{name:'Mensagem'}).selectOption('post_visit')
+  assert.equal((await page.locator('.agent-preview').innerText()).includes('responda SAIR'),false)
+  await page.getByRole('combobox',{name:'Mensagem'}).selectOption('confirmation')
   await page.getByLabel('Texto (').count().catch(()=>0)
   await page.locator('.agent-content textarea').fill('Olá, {cliente}! Seu horário é {hora}.')
   assert.match(await page.locator('.agent-preview').innerText(),/João.*15:00/)

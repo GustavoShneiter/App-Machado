@@ -97,7 +97,7 @@ try {
   assert.throws(()=>validateConfig({...defaultConfig(),confirmation_delay_minutes:61}))
   assert.throws(()=>validateConfig({...defaultConfig(),reminder_offsets_minutes:[60,60]}))
   assert.throws(()=>renderMessage('birthday','Olá {servico}',{cliente:'Teste'}))
-  assert.match(renderMessage('birthday','Olá {cliente}',{cliente:'Teste'}),/responda SAIR/)
+  assert.equal(renderMessage('birthday','Olá {cliente}',{cliente:'Teste'}),'Olá Teste')
   const call=async(action,payload={},secret=token)=>{
    let result
    await externalAgent({method:'POST',headers:{authorization:'Bearer '+secret}},{},{pool:temp,readBody:async()=>({action,payload}),send:(_res,_code,value)=>{result=value.data},transaction:(_actor,work)=>scoped(0,work)})
@@ -162,7 +162,7 @@ try {
    const queued=(await c.query("select kind,message_text,status from agent_outbox where event_key like 'broadcast:%'")).rows
    assert.equal(queued.length,1)
    assert.match(queued[0].message_text,/Aviso de teste/)
-   assert.match(queued[0].message_text,/responda SAIR/)
+   assert.equal(queued[0].message_text,'Aviso de teste')
    assert.equal(queued[0].status,'pending')
    await agentAction(c,'opt_out',{phone:'45999992222'},integration)
    assert.equal((await c.query("select status from agent_outbox where event_key like 'broadcast:%'")).rows[0].status,'suppressed')

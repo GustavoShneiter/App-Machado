@@ -116,11 +116,10 @@ export async function claimNotification(client,cfg,integration) {
  const hour=date?.toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'})
  let text=row.kind==='professional_booking'
   ?`${row.appointment_revision>1?'Agendamento atualizado':'Novo agendamento'} · ${business?.name||'Machado'}\n\nCliente: ${a.attendee_name||customer.name}\nServiço: ${a.service_name}\nQuando: ${day}, às ${hour}\nProfissional: ${pro.name}\nContato do cliente: ${customer.phone}\n\nConfira os detalhes na Agenda do app.`
-  :row.kind==='broadcast'?row.message_text:renderMessage(key,template.text,{cliente:customer.name,barbearia:business?.name||'Machado',servico:a?.service_name,profissional:a?.professional_name,data:date?.toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}),hora:hour,antecedencia:offset%60===0?`${offset/60} horas`:`${offset} minutos`})
+  :row.kind==='broadcast'?row.message_text.replace(/\n\nSe não quiser receber estas mensagens, responda SAIR\.$/,''):renderMessage(key,template.text,{cliente:customer.name,barbearia:business?.name||'Machado',servico:a?.service_name,profissional:a?.professional_name,data:date?.toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'}),hora:hour,antecedencia:offset%60===0?`${offset/60} horas`:`${offset} minutos`})
  if(row.kind==='post_visit'){
-  const footer='\n\nSe não quiser receber estas mensagens, responda SAIR.'
   const links=[cfg.post_visit_google_url&&`Se puder, avalie a gente no Google: ${cfg.post_visit_google_url}`,cfg.post_visit_booking_url&&`Para escolher seu próximo horário: ${cfg.post_visit_booking_url}`].filter(Boolean)
-  text=text.slice(0,-footer.length)+(links.length?'\n\n'+links.join('\n'):'')+footer
+  text+=links.length?'\n\n'+links.join('\n'):''
   if(text.length>4000)throw fail('Mensagem de pós-atendimento excede 4.000 caracteres.')
  }
  const claim=randomUUID()

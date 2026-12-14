@@ -20,7 +20,7 @@ export async function administrativeAgent(client,path,method,body,user) {
   if(body.expected_recipients!==eligible)throw fail('A lista de clientes mudou. Confira a quantidade antes de enviar.',409)
   if(!eligible)throw fail('Nenhum cliente autorizou mensagens coletivas.',409)
   if(process.env.AGENT_ENABLED!=='true')throw fail('A integração do WhatsApp está pausada.',409)
-  const campaign=randomUUID(),snapshot=text+'\n\nSe não quiser receber estas mensagens, responda SAIR.'
+  const campaign=randomUUID(),snapshot=text
   const result=await client.query(`insert into agent_outbox(kind,event_key,customer_id,due_at,available_at,expires_at,message_text,settings_revision,template_revision)
    select 'broadcast','broadcast:'||$1::text||':'||chosen.id,chosen.id,now(),now(),now()+interval '30 days',$2,1,1
    from (select distinct on(c.phone) c.id,c.phone from customers c join agent_contacts ac on ac.tenant_id=c.tenant_id and ac.phone=c.phone

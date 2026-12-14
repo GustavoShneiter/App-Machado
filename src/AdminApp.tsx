@@ -19,6 +19,9 @@ import {
   LayoutDashboard,
   Menu,
   MessageCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
+  LogOut,
   Package,
   Scissors,
   Users,
@@ -63,7 +66,7 @@ const navItems = [
   { to: "/admin/caixa", label: "Caixa", icon: WalletCards },
   { to: "/admin/comandas", label: "Comandas", icon: ClipboardList },
   { to: "/admin/relatorios", label: "Relatórios", icon: LayoutDashboard },
-  { to: "/admin/agente", label: "Agente WhatsApp", icon: Settings },
+  { to: "/admin/pacotes", label: "Pacotes", icon: Gift },
   { to: "/admin/produtos", label: "Produtos", icon: Package },
   { to: "/admin/servicos", label: "Serviços", icon: Scissors },
   { to: "/admin/profissionais", label: "Profissionais", icon: Users },
@@ -81,6 +84,7 @@ const mobileSections = [
 
 export function AdminLayout() {
   const [sidebar, setSidebar] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('machado:sidebar-collapsed') === 'true');
   const [newAppointment, setNewAppointment] = useState(false);
   const [newManualCommand, setNewManualCommand] = useState(false);
   const [newCustomer, setNewCustomer] = useState(false);
@@ -121,8 +125,14 @@ export function AdminLayout() {
   useEffect(() => {
     clearError();
   }, [location.pathname, clearError]);
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed(previous => {
+      window.localStorage.setItem('machado:sidebar-collapsed', String(!previous));
+      return !previous;
+    });
+  };
   return (
-    <div className="app-shell machado-ui admin-app">
+    <div className={`app-shell machado-ui admin-app${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
       <aside className={`sidebar ${sidebar ? "open" : ""}`}>
         <div className="brand">
           <img className="approved-brand" src="/logo-machado.png" alt="" />
@@ -137,12 +147,18 @@ export function AdminLayout() {
             <X />
           </button>
         </div>
+        <button type="button" className="sidebar-collapse-toggle" onClick={toggleSidebarCollapsed} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} title={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}>
+          {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+          <span>{sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}</span>
+        </button>
         <nav>
           {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.to === "/admin"}
+              title={sidebarCollapsed ? item.label : undefined}
+              aria-label={sidebarCollapsed ? item.label : undefined}
               onClick={() => setSidebar(false)}
             >
               <item.icon size={19} />
@@ -154,7 +170,7 @@ export function AdminLayout() {
           className="outline"
           onClick={() => void backend?.auth.signOut()}
         >
-          Sair da conta
+          <LogOut size={17} aria-hidden="true" /><span>Sair da conta</span>
         </button>
       </aside>
       {sidebar && <div className="scrim" onClick={() => setSidebar(false)} />}

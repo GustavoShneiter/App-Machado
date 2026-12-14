@@ -37,6 +37,5 @@ export function validateConfig(input,previous=defaultConfig()) {
 }
 export function renderMessage(key,template,values) {
  let text=validateTemplate(key,template).replace(/\{([a-z_]+)\}/g,(_,name)=>{if(values[name]==null)throw fail('Dados insuficientes para a mensagem.');return String(values[name]);});
- if(['birthday','reactivation','post_visit'].includes(key))text+='\n\nSe não quiser receber estas mensagens, responda SAIR.';
  if(text.length>4000)throw fail('Mensagem final excede 4.000 caracteres.');return text;
 }
