@@ -74,6 +74,7 @@ try {
    const confirm={draft_id:draft.id,phone:payload.phone,message_id:'confirm1',message_text:'sim'}
    const booked=await agentAction(c,'confirm_booking',confirm,integration)
    assert.equal((await agentAction(c,'confirm_booking',confirm,integration)).appointment_id,booked.appointment_id)
+   for(const [index,phrase] of ['pode ser','sim, por favor','tá bom'].entries())assert.equal((await agentAction(c,'confirm_booking',{...confirm,message_id:`confirm-natural-${index}`,message_text:phrase},integration)).appointment_id,booked.appointment_id)
    assert.equal((await c.query('select count(*)::int n from payments')).rows[0].n,0)
    await c.query("update appointments set starts_at=now()+interval '23 hours 50 minutes',ends_at=now()+interval '24 hours 30 minutes' where id=$1",[booked.appointment_id])
    await c.query("update appointments set notification_cycle_at=now()-interval '2 days' where id=$1",[booked.appointment_id])

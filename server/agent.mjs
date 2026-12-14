@@ -38,8 +38,10 @@ export async function agentAction(client,action,p,integration) {
  if(action==='availability') {
   if(!/^\d{4}-\d{2}-\d{2}$/.test(p.day||'')||!Number.isFinite(Date.parse(p.day))||new Date(p.day).toISOString().slice(0,10)!==p.day)throw fail('Dia inválido.')
   const preferredTime=p.preferred_time??null,period=p.period??null
+  const timeRelation=p.time_relation??null
   if(preferredTime!==null&&(typeof preferredTime!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(preferredTime)))throw fail('Horário de preferência inválido.')
   if(period!==null&&!['morning','afternoon','evening'].includes(period))throw fail('Período inválido.')
+  if(timeRelation!==null&&!['after','before','exact','any'].includes(timeRelation))throw fail('Relação de horário inválida.')
   // Rank actual available slots, never manufacture a time by rounding the request.
   // Day remains first so later dates cannot outrank a vacancy on the requested day.
   const rows=(await client.query(`
@@ -48,12 +50,13 @@ export async function agentAction(client,action,p,integration) {
    from generate_series($1::date,$1::date+13,interval '1 day') d(booking_day)
    cross join lateral public_available_slots($2::uuid,d.booking_day::date,$3::uuid) s
    join professionals pr on pr.id=s.professional_id
-   where $5::text is null
-    or ($5='morning' and s.slot_time<time '12:00')
+   where ($5::text is null or ($5='morning' and s.slot_time<time '12:00')
     or ($5='afternoon' and s.slot_time>=time '12:00' and s.slot_time<time '18:00')
-    or ($5='evening' and s.slot_time>=time '18:00')
+    or ($5='evening' and s.slot_time>=time '18:00'))
+    and ($6::text is null or ($6='after' and s.slot_time>$4::time)
+    or ($6='before' and s.slot_time<$4::time) or $6 in('exact','any'))
    order by d.booking_day,abs(extract(epoch from (s.slot_time-$4::time))),s.slot_time,pr.id
-   limit 6`,[p.day,uuid(p.service_id),p.professional_id?uuid(p.professional_id):null,preferredTime,period])).rows
+   limit 6`,[p.day,uuid(p.service_id),p.professional_id?uuid(p.professional_id):null,preferredTime,period,timeRelation])).rows
   return {requested_day:p.day,search_days:14,slots:rows,preferred_time:preferredTime,period}
  }
  if(action==='pending_booking')return (await client.query('select id,customer_name,service_id,professional_id,starts_at,appointment_id,expires_at from agent_booking_drafts where phone=$1 and expires_at>now() order by created_at desc limit 1',[cleanPhone(p.phone)])).rows[0]??null
@@ -72,7 +75,7 @@ export async function agentAction(client,action,p,integration) {
  }
  if(action==='confirm_booking') {
   const phone=cleanPhone(p.phone)
-  if(!/^(sim|sim por favor|pode marcar|pode agendar|confirmo|confirmar|confirmado|pode confirmar|isso|fechado)[.!\s]*$/i.test(String(p.message_text||'').trim())||typeof p.message_id!=='string'||!p.message_id.trim()||p.message_id.length>255)throw fail('Peça confirmação explícita em uma nova mensagem.')
+  if(!/^(?:sim(?:[,! ]+(?:por favor|pode ser|pode confirmar|pode marcar|pode agendar))?|pode ser|claro|confirmo|confirmar|confirmado|pode marcar|pode agendar|pode confirmar|isso|fechado|t[aá] bom|tudo bem)[.!\s]*$/i.test(String(p.message_text||'').trim())||typeof p.message_id!=='string'||!p.message_id.trim()||p.message_id.length>255)throw fail('Peça confirmação explícita em uma nova mensagem.')
   const draft=(await client.query('select * from agent_booking_drafts where id=$1 and phone=$2 for update',[uuid(p.draft_id),phone])).rows[0]
   if(!draft)throw fail('Reserva temporária não encontrada.',404)
   if(draft.appointment_id)return {appointment_id:draft.appointment_id,booked:true,confirmation_queued:(await client.query('select 1 from agent_outbox where appointment_id=$1',[draft.appointment_id])).rows.length>0}
