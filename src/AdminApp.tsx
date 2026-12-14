@@ -19,8 +19,6 @@ import {
   LayoutDashboard,
   Menu,
   MessageCircle,
-  PanelLeftClose,
-  PanelLeftOpen,
   LogOut,
   Package,
   Scissors,
@@ -140,6 +138,9 @@ export function AdminLayout() {
             <strong>Barbearia</strong>
             <small>Machado</small>
           </span>
+          <button type="button" className="sidebar-collapse-toggle" onClick={toggleSidebarCollapsed} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} title={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}>
+            <Menu size={20} aria-hidden="true" />
+          </button>
           <button
             className="icon-btn close-menu"
             onClick={() => setSidebar(false)}
@@ -147,10 +148,6 @@ export function AdminLayout() {
             <X />
           </button>
         </div>
-        <button type="button" className="sidebar-collapse-toggle" onClick={toggleSidebarCollapsed} aria-label={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'} title={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}>
-          {sidebarCollapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
-          <span>{sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'}</span>
-        </button>
         <nav>
           {navItems.map((item) => (
             <NavLink

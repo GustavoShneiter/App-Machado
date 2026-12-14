@@ -26,9 +26,14 @@ try {
   if(width===1440){
    assert.equal(await page.locator('aside.sidebar').getByRole('link',{name:'Pacotes'}).count(),1)
    assert.equal(await page.locator('aside.sidebar').getByRole('link',{name:'Agente WhatsApp'}).count(),0)
+   const menuPosition=await page.locator('aside.sidebar .brand').evaluate(brand=>{
+    const logo=brand.querySelector('img').getBoundingClientRect(),toggle=brand.querySelector('.sidebar-collapse-toggle').getBoundingClientRect()
+    return {rightOfLogo:toggle.left>=logo.right,compact:toggle.width<=36&&toggle.height<=36}
+   })
+   assert.deepEqual(menuPosition,{rightOfLogo:true,compact:true})
    await page.getByRole('button',{name:'Recolher menu lateral'}).click()
    assert.equal(await page.locator('.admin-app.sidebar-collapsed').count(),1)
-   assert.equal(await page.evaluate(()=>localStorage.getItem('machado:sidebar-collapsed')),'true')
+   assert.equal(await page.evaluate(()=>globalThis.localStorage.getItem('machado:sidebar-collapsed')),'true')
    await page.getByRole('button',{name:'Expandir menu lateral'}).click()
    assert.equal(await page.locator('.admin-app.sidebar-collapsed').count(),0)
   }
