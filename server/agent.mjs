@@ -6,9 +6,14 @@ import { customerContext } from './agent-customer.mjs'
 import { rescheduleOptions,rescheduleAppointment } from './agent-reschedule.mjs'
 const uuid=value=>{if(typeof value!=='string'||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value))throw fail('Identificador inválido.');return value}
 const instant=value=>{if(typeof value!=='string'||!/(?:Z|[+-]\d{2}:\d{2})$/.test(value)||!Number.isFinite(Date.parse(value)))throw fail('Data e horário inválidos.');return new Date(value).toISOString()}
+function sequence(p){
+ const ids=p.service_ids===undefined?[uuid(p.service_id)]:p.service_ids
+ if(!Array.isArray(ids)||!ids.length||ids.length>4||ids[0]!==p.service_id||new Set(ids).size!==ids.length)throw fail('Confira os serviços.')
+ return ids.map(uuid)
+}
 export async function agentAction(client,action,p,integration) {
  const cfg=effectiveSettings(await settings(client,true))
- if(action==='capabilities')return {contract_version:2,contract_revision:'2.2',notification_content:'claim_snapshot',timezone:'America/Sao_Paulo',draft_ttl_seconds:900,actions:integration.permissions,delivery_states:deliveryStates}
+ if(action==='capabilities')return {contract_version:2,service_sequence:true,contract_revision:'2.2',notification_content:'claim_snapshot',timezone:'America/Sao_Paulo',draft_ttl_seconds:900,actions:integration.permissions,delivery_states:deliveryStates}
  if(action==='settings')return cfg
  if(action==='heartbeat') {
   if(p.component!=='bridge'||!['open','connecting','close','unknown'].includes(p.connection_state)||!['active','paused','disabled'].includes(p.assistant_state)||!['active','paused','disabled'].includes(p.notifications_state))throw fail('Estado inválido.')
@@ -47,44 +52,67 @@ export async function agentAction(client,action,p,integration) {
   const rows=(await client.query(`
    select to_char(d.booking_day,'YYYY-MM-DD') as day,s.slot_time::text,s.professional_id,
     pr.name as professional_name,((d.booking_day::date+s.slot_time) at time zone 'America/Sao_Paulo') as starts_at
-   from generate_series($1::date,$1::date+13,interval '1 day') d(booking_day)
+   from generate_series($1::date,$1::date+(case when cardinality($7::uuid[])>1 then 0 else 13 end),interval '1 day') d(booking_day)
    cross join lateral public_available_slots($2::uuid,d.booking_day::date,$3::uuid) s
    join professionals pr on pr.id=s.professional_id
-   where ($5::text is null or ($5='morning' and s.slot_time<time '12:00')
+   where (cardinality($7::uuid[])=1 or agent_sequence_available($7,d.booking_day::date,s.slot_time,s.professional_id)) and ($5::text is null or ($5='morning' and s.slot_time<time '12:00')
     or ($5='afternoon' and s.slot_time>=time '12:00' and s.slot_time<time '18:00')
     or ($5='evening' and s.slot_time>=time '18:00'))
     and ($6::text is null or ($6='after' and s.slot_time>$4::time)
     or ($6='before' and s.slot_time<$4::time) or $6 in('exact','any'))
    order by d.booking_day,abs(extract(epoch from (s.slot_time-$4::time))),s.slot_time,pr.id
-   limit 6`,[p.day,uuid(p.service_id),p.professional_id?uuid(p.professional_id):null,preferredTime,period,timeRelation])).rows
-  return {requested_day:p.day,search_days:14,slots:rows,preferred_time:preferredTime,period}
+   limit 6`,[p.day,uuid(p.service_id),p.professional_id?uuid(p.professional_id):null,preferredTime,period,timeRelation,sequence(p)])).rows
+  return {requested_day:p.day,search_days:sequence(p).length>1?1:14,slots:rows,preferred_time:preferredTime,period}
  }
  if(action==='pending_booking')return (await client.query('select id,customer_name,service_id,professional_id,starts_at,appointment_id,expires_at from agent_booking_drafts where phone=$1 and expires_at>now() order by created_at desc limit 1',[cleanPhone(p.phone)])).rows[0]??null
+ if(['reschedule_options','reschedule_appointment'].includes(action)){
+  const group=await client.query('select 1 from agent_booking_drafts where phone=$1 and cardinality(booked_ids)>1 and $2=any(booked_ids) limit 1',[cleanPhone(p.phone),uuid(p.appointment_id)])
+  if(group.rowCount)throw fail('A equipe precisa remarcar o conjunto de serviços.',409)
+ }
  if(action==='reschedule_options')return rescheduleOptions(client,p)
  if(action==='reschedule_appointment')return rescheduleAppointment(client,p)
  if(action==='prepare_booking') {
   const phone=cleanPhone(p.phone),name=String(p.customer_name||'').trim(),service=uuid(p.service_id),pro=uuid(p.professional_id),start=instant(p.starts_at),message=String(p.message_id||'')
   if(name.length<3||name.length>100||!message||message.length>255)throw fail('Confira nome e mensagem de origem.')
-  const hash=createHash('sha256').update(JSON.stringify([phone,name,service,pro,start])).digest('hex')
+  const ids=sequence(p)
+  const hash=createHash('sha256').update(JSON.stringify([phone,name,ids,pro,start])).digest('hex')
   await client.query('select pg_advisory_xact_lock(hashtextextended(current_business_id()::text||$1,42))',[message])
   const old=(await client.query('select * from agent_booking_drafts where source_message_id=$1',[message])).rows[0]
   if(old){if(old.payload_hash!==hash)throw fail('Mensagem já usada para outra escolha.',409);return {id:old.id,starts_at:old.starts_at,expires_at:old.expires_at,requires_confirmation:true}}
-  if(!(await client.query("select 1 from public_available_slots($1,($2::timestamptz at time zone 'America/Sao_Paulo')::date,$3) where slot_time=($2::timestamptz at time zone 'America/Sao_Paulo')::time",[service,start,pro])).rows.length)throw fail('Horário indisponível.',409)
-  const row=(await client.query('insert into agent_booking_drafts(phone,customer_name,service_id,professional_id,starts_at,source_message_id,payload_hash) values($1,$2,$3,$4,$5,$6,$7) returning id,starts_at,expires_at',[phone,name,service,pro,start,message,hash])).rows[0]
+  const checked=(await client.query(`select agent_sequence_available($1,local_t::date,local_t::time,$3) ok,
+   array(select duration_minutes from unnest($1::uuid[]) with ordinality x(id,n) join services using(id) order by n) minutes
+   from (select $2::timestamptz at time zone 'America/Sao_Paulo' local_t) q`,[ids,start,pro])).rows[0]
+  if(!checked.ok)throw fail('Horário indisponível.',409)
+  const row=(await client.query('insert into agent_booking_drafts(phone,customer_name,service_id,professional_id,starts_at,source_message_id,payload_hash,service_sequence,service_minutes) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,starts_at,expires_at',[phone,name,service,pro,start,message,hash,ids,checked.minutes])).rows[0]
   return {...row,requires_confirmation:true}
  }
  if(action==='confirm_booking') {
   const phone=cleanPhone(p.phone)
-  if(!/^(?:sim(?:[,! ]+(?:por favor|pode ser|pode confirmar|pode marcar|pode agendar))?|pode ser|claro|confirmo|confirmar|confirmado|pode marcar|pode agendar|pode confirmar|isso|fechado|t[aá] bom|tudo bem)[.!\s]*$/i.test(String(p.message_text||'').trim())||typeof p.message_id!=='string'||!p.message_id.trim()||p.message_id.length>255)throw fail('Peça confirmação explícita em uma nova mensagem.')
+  if(!/^(?:pode sim|sim(?:[,! ]+(?:por favor|pode ser|pode confirmar|pode marcar|pode agendar))?|pode ser|claro|confirmo|confirmar|confirmado|pode marcar|pode agendar|pode confirmar|isso|fechado|t[aá] bom|tudo bem)[.!\s]*$/i.test(String(p.message_text||'').trim())||typeof p.message_id!=='string'||!p.message_id.trim()||p.message_id.length>255)throw fail('Peça confirmação explícita em uma nova mensagem.')
   const draft=(await client.query('select * from agent_booking_drafts where id=$1 and phone=$2 for update',[uuid(p.draft_id),phone])).rows[0]
   if(!draft)throw fail('Reserva temporária não encontrada.',404)
-  if(draft.appointment_id)return {appointment_id:draft.appointment_id,booked:true,confirmation_queued:(await client.query('select 1 from agent_outbox where appointment_id=$1',[draft.appointment_id])).rows.length>0}
+  if(draft.appointment_id){
+   const ids=draft.booked_ids||[draft.appointment_id]
+   const queued=await client.query("select count(distinct appointment_id)::int n from agent_outbox where kind='confirmation' and appointment_id=any($1::uuid[])",[ids])
+   return {appointment_id:draft.appointment_id,appointment_ids:ids,booked:true,confirmation_queued:queued.rows[0].n===ids.length}
+  }
   if(new Date(draft.expires_at)<=new Date()||draft.source_message_id===p.message_id)throw fail('Reserva expirada ou confirmação na mesma mensagem.',409)
-  let id
-  try {id=(await client.query('select create_public_appointment($1,$2,$3,$4,$5) id',[draft.customer_name,phone,draft.service_id,draft.professional_id,draft.starts_at])).rows[0].id}
-  catch(e){if(e.code==='23P01'||e.message==='slot_not_available')throw fail('Esse horário acabou de ser reservado. Escolha outro.',409);throw e}
-  await client.query("update appointments set source='whatsapp_agent' where id=$1",[id]);await client.query('update agent_booking_drafts set appointment_id=$1 where id=$2',[id,draft.id])
-  return {appointment_id:id,booked:true,confirmation_queued:cfg.confirmations_enabled}
+  // externalAgent wraps the entire operation in one tenant transaction.
+  const ids=draft.service_sequence||[draft.service_id], booked=[]
+  let start=new Date(draft.starts_at)
+  await client.query('select id from services where id=any($1::uuid[]) order by id for share',[ids])
+  try {
+   for(const [i,service] of ids.entries()){
+    const id=(await client.query('select create_public_appointment($1,$2,$3,$4,$5) id',[draft.customer_name,phone,service,draft.professional_id,start])).rows[0].id
+    const row=(await client.query("update appointments set source='whatsapp_agent' where id=$1 and service_id=$2 and professional_id=$3 and starts_at=$4 returning ends_at",[id,service,draft.professional_id,start])).rows[0]
+    if(!row||draft.service_minutes&&new Date(row.ends_at)-start!==draft.service_minutes[i]*60000)throw fail('Duração mudou. Confira a agenda.',409)
+    booked.push(id);start=new Date(row.ends_at)
+   }
+  }catch(e){if(e.code==='23P01'||e.message==='slot_not_available')throw fail('Horário indisponível.',409);throw e}
+  await client.query('update agent_booking_drafts set appointment_id=$1,booked_ids=$2 where id=$3',[booked[0],booked,draft.id])
+  const queued=await client.query("select count(distinct appointment_id)::int n from agent_outbox where kind='confirmation' and appointment_id=any($1::uuid[])",[booked])
+  return {appointment_id:booked[0],appointment_ids:booked,booked:true,confirmation_queued:queued.rows[0].n===booked.length}
+
  }
  throw fail('Ação inválida.',403)
 }
