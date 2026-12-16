@@ -6,7 +6,7 @@ import { templateDefaults,validateConfig,renderMessage,type AgentConfig,type Tem
 import './agent-whatsapp.css';
 
 type Config=AgentConfig&{revision:number;updated_at?:string};
-type Status={global_enabled:boolean;owner:boolean;runtime:null|{received_at:string;stale:boolean;state:{connection_state:string}};integrations:{id:string;active:boolean}[]};
+type Status={receipts?:{uncertain:number;recent:number};global_enabled:boolean;owner:boolean;runtime:null|{received_at:string;stale:boolean;state:{connection_state:string;monitor?:{mode:string;queued:number;age:number;waiting:number;oldest:number;errors:number;unresolved:number;slow:number}}};integrations:{id:string;active:boolean}[]};
 type Activity={id:string;kind:string;status:string;customer_name:string;due_at:string;last_error_code:string|null};
 const labels:Record<string,string>={pending:'Pendente',sending:'Em envio',sent:'Aceita pelo WhatsApp',delivered:'Entregue',read:'Lida',failed:'Falhou',uncertain:'Resultado incerto',suppressed:'Suprimida',confirmation:'Confirmação',professional_booking:'Aviso ao profissional',reminder:'Lembrete',birthday:'Aniversário',reactivation:'Retorno',post_visit:'Pós-atendimento',broadcast:'Mensagem coletiva'};
 const templateNames:Record<TemplateKey,string>={confirmation:'Confirmação',reminder_1:'Primeiro lembrete',reminder_2:'Segundo lembrete',birthday:'Aniversário',reactivation:'Retorno',post_visit:'Pós-atendimento'};
@@ -30,6 +30,8 @@ export function AgentWhatsApp(){
  const numeric=(key:'confirmation_delay_minutes'|'campaign_start_hour'|'campaign_end_hour'|'birthday_send_hour'|'reactivation_days'|'post_visit_days_after'|'post_visit_send_hour',label:string,min:number,max:number)=><label className="field"><span>{label}</span><input type="number" min={min} max={max} value={config[key]} onChange={e=>update({[key]:e.target.valueAsNumber})}/></label>;
  const connected=Boolean(status?.global_enabled&&status.runtime&&!status.runtime.stale&&status.runtime.state.connection_state==='open');
  const signal=status?.runtime?new Date(status.runtime.received_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):null;
+ const monitor=status?.runtime?.stale?null:status?.runtime?.state.monitor;
+ const attention=monitor&&(monitor.mode!=='replay'||monitor.age>60||monitor.oldest>=15||monitor.errors>0||monitor.unresolved>0);
  const automations=[
   {title:'Atendimento',detail:'Respostas às conversas dos clientes',value:config.assistant_enabled?'Ativado':'Pausado',enabled:config.assistant_enabled,section:1,Icon:MessageCircle},
   {title:'Confirmações',detail:'Após um novo agendamento',value:config.confirmation_delay_minutes===0?'Imediatamente':config.confirmation_delay_minutes+' min depois',enabled:config.confirmations_enabled,section:2,Icon:CheckCircle2},
@@ -52,6 +54,19 @@ export function AgentWhatsApp(){
     <p>{connected?'Conexão disponível. Os envios seguem as automações ativadas abaixo.':!status?.global_enabled?'As configurações estão salvas. A integração precisa ser liberada para enviar.':'As configurações estão salvas, mas a conexão precisa voltar para os envios continuarem.'}</p>
     <span className="agent-last-signal">{signal?'Último sinal · '+signal:'Aguardando o primeiro sinal do agente'}</span>
    </div>
+   {monitor&&<section aria-label="Saúde do atendimento" className="agent-monitor">
+    <h4>Atendimento em tempo real</h4>
+    {attention&&<p role="alert">{monitor.mode==='hold'?'Fila pausada. Verifique o processamento antes de retomar.':monitor.mode!=='replay'?'Sem sinal da fila.':monitor.age>60?'Há mensagens com mais de um minuto de espera.':monitor.oldest>=15?'Confira as conversas sem retorno da equipe.':'Confira as falhas recentes de atendimento.'}</p>}
+    <dl>
+     <div><dt>Na fila</dt><dd>{monitor.queued} · {monitor.age} s</dd></div>
+     <div><dt>Aguardam a equipe</dt><dd>{monitor.waiting} · {monitor.oldest} min</dd></div>
+     <div><dt>Falhas técnicas em 1 h</dt><dd>{monitor.errors}</dd></div>
+     <div><dt>Envios para conferir em 1 h</dt><dd>{monitor.unresolved}</dd></div>
+     <div><dt>Eventos acima de 30 s em 1 h</dt><dd>{monitor.slow}</dd></div>
+     <div><dt>Notificações incertas em 24 h</dt><dd>{status?.receipts?.recent??0}</dd></div>
+    </dl>
+    {!!status?.receipts?.uncertain&&<button type="button" className="agent-activity-link" onClick={()=>{setFilter('uncertain');setPage(0);setSection(6)}}>Conferir {status.receipts.uncertain} notificações antigas e recentes<ChevronRight size={18}/></button>}
+   </section>}
    <div className="agent-section-heading"><h3>Automações</h3><span>{automations.filter(a=>a.enabled).length} de {automations.length} ativadas</span></div>
    <div className="agent-automation-list">{automations.map(({title,detail,value,enabled,section:destination,Icon})=><button type="button" className="agent-automation" key={title} onClick={()=>setSection(destination)} aria-label={'Configurar '+title}>
     <Icon size={21} aria-hidden="true"/><span className="agent-automation-copy"><strong>{title}</strong><small>{detail}</small><span>{value}</span></span><span className={'agent-state '+(enabled?'on':'')}>{enabled?'Ativada':'Desligada'}</span><ChevronRight size={18} aria-hidden="true"/>

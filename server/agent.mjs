@@ -11,13 +11,23 @@ function sequence(p){
  if(!Array.isArray(ids)||!ids.length||ids.length>4||ids[0]!==p.service_id||new Set(ids).size!==ids.length)throw fail('Confira os serviços.')
  return ids.map(uuid)
 }
+async function draftDetails(client,d){
+ const ids=d.service_sequence||[d.service_id]
+ const {rows}=await client.query('select s.id,s.name,s.duration_minutes as minutes,p.name as professional from unnest($1::uuid[]) with ordinality list(id,n) join services s using(id) cross join professionals p where p.id=$2 order by list.n',[ids,d.professional_id])
+ if(rows.length!==ids.length||rows.some((s,i)=>d.service_minutes&&s.minutes!==d.service_minutes[i]))throw fail('Serviços alterados. Confira o horário.',409)
+ const items=rows.map(({id,name,minutes})=>({id,name,minutes}))
+ const revision=createHash('sha256').update(JSON.stringify([d.id,d.payload_hash,items,rows[0].professional])).digest('hex')
+ return {id:d.id,starts_at:d.starts_at,expires_at:d.expires_at,customer_name:d.customer_name,professional_id:d.professional_id,professional_name:rows[0].professional,items,revision,requires_confirmation:true}
+}
 export async function agentAction(client,action,p,integration) {
  const cfg=effectiveSettings(await settings(client,true))
- if(action==='capabilities')return {contract_version:2,service_sequence:true,contract_revision:'2.2',notification_content:'claim_snapshot',timezone:'America/Sao_Paulo',draft_ttl_seconds:900,actions:integration.permissions,delivery_states:deliveryStates}
+ if(action==='capabilities')return {contract_version:2,service_sequence:true,draft_details:true,contract_revision:'2.2',notification_content:'claim_snapshot',timezone:'America/Sao_Paulo',draft_ttl_seconds:900,actions:integration.permissions,delivery_states:deliveryStates}
  if(action==='settings')return cfg
  if(action==='heartbeat') {
   if(p.component!=='bridge'||!['open','connecting','close','unknown'].includes(p.connection_state)||!['active','paused','disabled'].includes(p.assistant_state)||!['active','paused','disabled'].includes(p.notifications_state))throw fail('Estado inválido.')
-  const state={component:'bridge',instance_name:String(p.instance_name||'').slice(0,100),connection_state:p.connection_state,assistant_state:p.assistant_state,notifications_state:p.notifications_state,last_success_at:p.last_success_at?instant(p.last_success_at):null,last_error_code:String(p.last_error_code||'').replace(/[^a-z0-9_-]/ig,'').slice(0,80)||null}
+  const count=x=>Number.isSafeInteger(x)&&x>=0?Math.min(1000000,x):0
+  const monitor=p.monitor?{mode:['replay','hold'].includes(p.monitor.mode)?p.monitor.mode:'unknown',queued:count(p.monitor.queued),age:count(p.monitor.age),waiting:count(p.monitor.waiting),oldest:count(p.monitor.oldest),errors:count(p.monitor.errors),unresolved:count(p.monitor.unresolved),slow:count(p.monitor.slow)}:null
+  const state={monitor,component:'bridge',instance_name:String(p.instance_name||'').slice(0,100),connection_state:p.connection_state,assistant_state:p.assistant_state,notifications_state:p.notifications_state,last_success_at:p.last_success_at?instant(p.last_success_at):null,last_error_code:String(p.last_error_code||'').replace(/[^a-z0-9_-]/ig,'').slice(0,80)||null}
   const row=(await client.query('insert into agent_runtime_status(integration_id,state) values($1,$2) on conflict(integration_id) do update set state=$2,received_at=now() returning received_at',[integration.id,state])).rows[0];return {recorded:true,...row}
  }
  if(action==='opt_out') {
@@ -78,13 +88,13 @@ export async function agentAction(client,action,p,integration) {
   const hash=createHash('sha256').update(JSON.stringify([phone,name,ids,pro,start])).digest('hex')
   await client.query('select pg_advisory_xact_lock(hashtextextended(current_business_id()::text||$1,42))',[message])
   const old=(await client.query('select * from agent_booking_drafts where source_message_id=$1',[message])).rows[0]
-  if(old){if(old.payload_hash!==hash)throw fail('Mensagem já usada para outra escolha.',409);return {id:old.id,starts_at:old.starts_at,expires_at:old.expires_at,requires_confirmation:true}}
+  if(old){if(old.payload_hash!==hash)throw fail('Mensagem já usada para outra escolha.',409);return draftDetails(client,old)}
   const checked=(await client.query(`select agent_sequence_available($1,local_t::date,local_t::time,$3) ok,
    array(select duration_minutes from unnest($1::uuid[]) with ordinality x(id,n) join services using(id) order by n) minutes
    from (select $2::timestamptz at time zone 'America/Sao_Paulo' local_t) q`,[ids,start,pro])).rows[0]
   if(!checked.ok)throw fail('Horário indisponível.',409)
-  const row=(await client.query('insert into agent_booking_drafts(phone,customer_name,service_id,professional_id,starts_at,source_message_id,payload_hash,service_sequence,service_minutes) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id,starts_at,expires_at',[phone,name,service,pro,start,message,hash,ids,checked.minutes])).rows[0]
-  return {...row,requires_confirmation:true}
+  const row=(await client.query('insert into agent_booking_drafts(phone,customer_name,service_id,professional_id,starts_at,source_message_id,payload_hash,service_sequence,service_minutes) values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *',[phone,name,service,pro,start,message,hash,ids,checked.minutes])).rows[0]
+  return draftDetails(client,row)
  }
  if(action==='confirm_booking') {
   const phone=cleanPhone(p.phone)
@@ -101,6 +111,9 @@ export async function agentAction(client,action,p,integration) {
   const ids=draft.service_sequence||[draft.service_id], booked=[]
   let start=new Date(draft.starts_at)
   await client.query('select id from services where id=any($1::uuid[]) order by id for share',[ids])
+  if(p.revision!=null&&p.revision!==(await draftDetails(client,draft)).revision)throw fail('A proposta mudou. Consulte novamente.',409)
+  const latest=(await client.query('select id from agent_booking_drafts where phone=$1 order by created_at desc,id desc limit 1',[phone])).rows[0]
+  if(latest?.id!==draft.id)throw fail('Há uma proposta mais recente.',409)
   try {
    for(const [i,service] of ids.entries()){
     const id=(await client.query('select create_public_appointment($1,$2,$3,$4,$5) id',[draft.customer_name,phone,service,draft.professional_id,start])).rows[0].id

@@ -50,7 +50,8 @@ export async function administrativeAgent(client,path,method,body,user) {
  if(path==='status') {
   const integrations=(await client.query('select id,name,active,created_at from agent_integrations order by created_at desc')).rows
   const runtime=(await client.query("select s.*,received_at<now()-interval '3 minutes' stale from agent_runtime_status s join agent_integrations i on i.id=s.integration_id where i.active order by received_at desc limit 1")).rows[0]??null
-  return {global_enabled:process.env.AGENT_ENABLED==='true',integrations,runtime,owner:user.role==='owner'}
+  const receipts=(await client.query("select count(*)::int uncertain,count(*) filter(where claimed_at>=now()-interval '24 hours')::int recent from agent_outbox where status='uncertain'")).rows[0]
+  return {receipts,global_enabled:process.env.AGENT_ENABLED==='true',integrations,runtime,owner:user.role==='owner'}
  }
  if(path==='activity') {
   const page=Math.max(0,Math.min(100000,Number(body.page)||0))

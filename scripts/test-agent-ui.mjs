@@ -16,13 +16,16 @@ try {
    if(url.pathname.endsWith('/rpc'))data=body.name==='can_access_admin'?true:fixture
    else if(url.pathname.endsWith('/catalog'))data={services:[],professionals:[],links:[],business:{name:'Machado'}}
    else if(url.pathname.endsWith('/agent/settings')){if(req.method()==='POST'){const {expected_revision,...input}=body;config={...input,revision:expected_revision+1}}data=config}
-   else if(url.pathname.endsWith('/agent/status'))data={global_enabled:false,owner:true,runtime:null,integrations:[]}
+   else if(url.pathname.endsWith('/agent/status'))data={global_enabled:false,owner:true,runtime:{received_at:new Date().toISOString(),stale:false,state:{connection_state:'open',monitor:{mode:'hold',queued:2,age:68,slow:1,waiting:3,oldest:19,errors:2,unresolved:1}}},receipts:{uncertain:13,recent:1},integrations:[]}
    else if(url.pathname.endsWith('/agent/activity'))data={items:[]}
    else data={}
    return route.fulfill({json:{data,error:null}})
   })
   await page.goto('http://127.0.0.1:5195/admin/agente')
   await page.getByRole('heading',{name:'Integração pausada',exact:true}).waitFor()
+  await page.getByText('Fila pausada.',{exact:false}).waitFor()
+  await page.getByRole('button',{name:/Conferir 13/}).click()
+  assert.equal(await page.locator('.agent-content select').last().inputValue({timeout:3000}),'uncertain')
   if(width===1440){
    assert.equal(await page.locator('aside.sidebar').getByRole('link',{name:'Pacotes'}).count(),1)
    assert.equal(await page.locator('aside.sidebar').getByRole('link',{name:'Agente WhatsApp'}).count(),0)
@@ -79,5 +82,5 @@ try {
   assert.deepEqual(errors,[])
   await page.close()
  }
- console.log('PASS: 390/768/1440px, nine sections, post-visit controls, save delay and template preview; no runtime errors or horizontal overflow.')
+ console.log('PASS: 390/768/1440px, queue warning, uncertain filter, nine sections, post-visit controls, save delay and template preview; no runtime errors or horizontal overflow.')
 }finally{await browser.close()}
