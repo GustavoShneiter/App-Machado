@@ -98,7 +98,8 @@ export async function agentAction(client,action,p,integration) {
  }
  if(action==='confirm_booking') {
   const phone=cleanPhone(p.phone)
-  if(!/^(?:pode sim|sim(?:[,! ]+(?:por favor|pode ser|pode confirmar|pode marcar|pode agendar))?|pode ser|claro|confirmo|confirmar|confirmado|pode marcar|pode agendar|pode confirmar|isso|fechado|t[aá] bom|tudo bem)[.!\s]*$/i.test(String(p.message_text||'').trim())||typeof p.message_id!=='string'||!p.message_id.trim()||p.message_id.length>255)throw fail('Peça confirmação explícita em uma nova mensagem.')
+  const shortConsent=Boolean(p.revision)&&/^pode[.!]*$/iu.test(String(p.message_text||'').trim())
+  if(!shortConsent&&!/^(?:pode sim|sim(?:[,! ]+(?:por favor|pode ser|pode confirmar|pode marcar|pode agendar))?|pode ser|claro|confirmo|confirmar|confirmado|pode marcar|pode agendar|pode confirmar|isso|fechado|t[aá] bom|tudo bem)[.!\s]*$/i.test(String(p.message_text||'').trim())||typeof p.message_id!=='string'||!p.message_id.trim()||p.message_id.length>255)throw fail('Peça confirmação explícita em uma nova mensagem.')
   const draft=(await client.query('select * from agent_booking_drafts where id=$1 and phone=$2 for update',[uuid(p.draft_id),phone])).rows[0]
   if(!draft)throw fail('Reserva temporária não encontrada.',404)
   if(draft.appointment_id){
