@@ -31,9 +31,10 @@ export function OperationsProvider({ children, professionalId }: { children: Rea
   const [refreshed, setRefreshed] = useState("");
   const [refreshVersion, setRefreshVersion] = useState(0);
   const request = useRef(0);
+  const lastSnapshot = useRef("");
   const saving = useRef(false);
   const alive = useRef(true);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (notify = true) => {
     const version = ++request.current;
     if (!backend) {
       setLoadError("Conexão com o sistema indisponível.");
@@ -58,9 +59,16 @@ export function OperationsProvider({ children, professionalId }: { children: Rea
       )
         throw new Error("Resposta inválida ao atualizar dados.");
       if (alive.current && version === request.current) {
-        setData(normalized as Operations);
-        setRefreshed(new Date().toLocaleTimeString("pt-BR"));
-        setRefreshVersion(value => value + 1);
+        const snapshot = JSON.stringify(normalized);
+        const changed = snapshot !== lastSnapshot.current;
+        if (changed) {
+          lastSnapshot.current = snapshot;
+          setData(normalized as Operations);
+        }
+        if (notify || changed) {
+          setRefreshed(new Date().toLocaleTimeString("pt-BR"));
+          setRefreshVersion(value => value + 1);
+        }
         setLoading(false);
         setLoadError("");
       }
@@ -79,14 +87,14 @@ export function OperationsProvider({ children, professionalId }: { children: Rea
     alive.current = true;
     void refresh();
     const auth=backend.auth.onAuthStateChange((_event,session)=>{
-      request.current++;setData(emptyOperations);setLoading(true);setRefreshed('');setError('');setLoadError('');
+      request.current++;lastSnapshot.current='';setData(emptyOperations);setLoading(true);setRefreshed('');setError('');setLoadError('');
       if(session)window.setTimeout(()=>void refresh(),0);
     });
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") void refresh(false);
     }, professionalId ? 30000 : 10000);
     const focus = () => {
-      void refresh();
+      void refresh(false);
     };
     window.addEventListener("focus", focus);
     window.addEventListener("online", focus);
