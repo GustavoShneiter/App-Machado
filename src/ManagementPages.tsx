@@ -875,6 +875,7 @@ export function Orders({
   const { services, professionals } = useCatalog();
   const [searchParams] = useSearchParams();
   const [filter, setFilter] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(60);
   const [receive, setReceive] = useState("");
   const [returnToDetailsAfterReceive, setReturnToDetailsAfterReceive] = useState(false);
   const [method, setMethod] = useState("pix");
@@ -953,14 +954,14 @@ export function Orders({
       <div className="command-filters" aria-label="Filtrar comandas">
         <button
           className={!filter ? "active" : ""}
-          onClick={() => setFilter("")}
+          onClick={() => { setFilter(""); setVisibleLimit(60); }}
         >
           Todas <span>{data.commands.length}</span>
         </button>
         {["open", "awaiting_payment", "closed"].map((status) => (
           <button
             className={filter === status ? "active" : ""}
-            onClick={() => setFilter(status)}
+            onClick={() => { setFilter(status); setVisibleLimit(60); }}
             key={status}
           >
             {status === "awaiting_payment" ? "Prontas" : labels[status]}{" "}
@@ -969,7 +970,7 @@ export function Orders({
         ))}
       </div>
       <section className="command-list">
-        {visible.map((c) => {
+        {visible.slice(0, visibleLimit).map((c) => {
           const a = data.appointments.find((a) => a.id === c.appointment_id);
           const customer = data.customers.find((x) => x.id === c.customer_id);
           const itemCount = data.items
@@ -1054,6 +1055,11 @@ export function Orders({
           </section>
         )}
       </section>
+      {visible.length > visibleLimit && (
+        <button className="outline command-show-more" type="button" onClick={() => setVisibleLimit(limit => limit + 60)}>
+          Mostrar mais comandas ({visible.length - visibleLimit} restantes)
+        </button>
+      )}
       {newCommand && (
         <Modal title="Nova comanda" close={() => setNewCommand(false)}>
           <form
@@ -1301,16 +1307,18 @@ export function Orders({
                     {data.packageRedemptions.some(row=>row.command_item_id===item.id) && <small>Sessão do pacote</small>}
                     {canEdit && command.status==='awaiting_payment' && item.type==='service' && item.quantity===1 && !data.packageRedemptions.some(row=>row.command_item_id===item.id) && data.packageSales.filter(sale=>sale.customer_id===command.customer_id && sale.status==='active' && sale.balances.some(balance=>balance.remaining>0 && (balance.service_id===item.service_id || (sale.package_name.toLocaleLowerCase('pt-BR').startsWith('convenio machado') && /barbo.*terapia/i.test(item.description))))).map(sale=><button key={sale.id} className="text-button command-package-apply" type="button" disabled={busy} onClick={()=>void run('apply_package_session_to_item',{command_id:command.id,item_id:item.id,sale_id:sale.id})}>Usar sessão do pacote {sale.package_name} · {money(Math.round(sale.amount_cents/sale.balances.reduce((sum,b)=>sum+b.total,0)))}</button>)}
                     {professionalOnly && itemEditable(item) && item.type === 'service' && <button className="text-button" type="button" disabled={busy} onClick={()=>{setEditingService(item.id);setServiceId(item.service_id??'');setServicePrice(String(item.unit_price_cents/100));setCommandAction('edit-service')}}>Editar serviço</button>}
-                    {(manualOpen || (professionalOnly && itemEditable(item))) && (
+                    {(manualOpen || itemEditable(item)) && (
                       <button
-                        className="text-button danger-text"
+                        className="command-item-remove"
                         type="button"
                         disabled={busy}
+                        aria-label={`Remover ${item.description} da comanda`}
+                        title={`Remover ${item.description}`}
                         onClick={() =>
                           void run("remove_command_item", { id: item.id, command_id: command.id })
                         }
                       >
-                        Remover
+                        <Trash2 size={16} aria-hidden="true" />
                       </button>
                     )}
                   </div>

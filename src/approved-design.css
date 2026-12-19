@@ -212,6 +212,10 @@ body:has(.machado-ui){background:#f7f8fa;color:#1c2925;overscroll-behavior-y:aut
 .machado-ui.professional-app .command-quick-actions button { min-height: 44px; font-size: 13px; }
 .machado-ui.professional-app .command-items > div { flex-wrap: wrap; gap: 12px; }
 .machado-ui.professional-app .command-items .text-button { min-height: 44px; font-size: 13px; }
+.machado-ui .command-item-remove { display: inline-grid; flex: 0 0 36px; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid #f2d7d9; border-radius: 9px; background: #fff3f4; color: #ad3d49; cursor: pointer; }
+.machado-ui .command-item-remove:hover { background: #fde4e7; }
+.machado-ui .command-item-remove:disabled { opacity: .5; cursor: wait; }
+.machado-ui .command-show-more { display: flex; justify-content: center; width: 100%; margin: 18px 0; }
 .machado-ui.professional-app .topbar{justify-content:center}
 .machado-ui.professional-app .pro-header-identity{margin-inline:auto;max-width:calc(100% - 88px);align-items:center;gap:10px}
 .machado-ui.professional-app .pro-header-avatar{width:44px;height:44px;flex-basis:44px}
