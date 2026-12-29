@@ -134,9 +134,182 @@ function sincronizarCatalogo(book,feed,manualCells,resumed,resume) {
   return byKey;
 }
 
-// The monthly template uses fixed addresses, including manual cells. Sort a
-// linked view instead of moving those columns or repricing historical sales.
-function conferenciaMensal(book, monthKey, sheet, sourcesByColumn, separator, lastDay, hasReceipts) {
+// Monthly input occupies E through the column immediately before Produtos.
+// Use native cuts so Sheets follows each reference, including other tabs.
+function ordemLancamentos(entries) {
+  return entries.slice().sort((a,b)=> Number(a.plan)-Number(b.plan) ||
+    a.name.localeCompare(b.name,'pt-BR',{sensitivity:'base',numeric:true}) || a.col-b.col);
+}
+function indiceMachado(letters) {
+  return letters.split('').reduce((n,ch)=>n*26+ch.charCodeAt(0)-64,0);
+}
+function totalMachado(products,row,expenses) {
+  return '='+coluna(products)+row+(expenses?'-':'+')+coluna(products+1)+row+'-'+coluna(products+2)+row;
+}
+function organizarLancamentos(sheet,feed,controls,priceRows,monthKey) {
+  const data=sheet.getDataRange(), values=data.getValues(), formulas=data.getFormulas();
+  const heads=values[2].map(String), products=heads.findIndex(h=>normalizar(h)==='PRODUTOS')+1;
+  if(products<18 || normalizar(heads[products+3])!=='TOTAL' ||
+     !['DESCONTOS','SAIDASMANUAIS'].includes(normalizar(heads[products+1]))) throw Error('Modelo incompatível em '+sheet.getName());
+  const slots=[], catalog=new Map(), seen=new Set();
+  for(let c=5;c<=heads.length;c++){
+    if(c>=products && c<products+12 || !heads[c-1])continue;
+    const name=heads[c-1];
+    if(c>products && /^PRODUTO/.test(normalizar(name)))continue;
+    if(c>products && !feed.catalog.some(i=>normalizar(i.name)===normalizar(name) && /^(service|package):/.test(i.key))) continue;
+    slots.push({col:c,name,plan:/^(CONVENIO|PLANO)/.test(normalizar(name))});
+    seen.add(name);
+  }
+  if(slots.filter(s=>s.col<products).length!==products-5)throw Error('Cabeçalho de serviço vazio em '+sheet.getName());
+  const names=Array.from(seen);
+  for(const item of feed.catalog){
+    if(!/^(service|package):/.test(item.key))continue;
+    const label=feed.mappings[item.key] || (normalizar(item.name)==='DEPILACAOORELHA'?item.name:destinoPadrao(item.name,names));
+    let slot=slots.find(s=>normalizar(s.name)===normalizar(label));
+    if(!slot && (item.active===true || feed.rows.some(r=>r.date.startsWith(monthKey)&&r.key===item.key))){
+      if(!label || /^[=]/.test(label) || heads.slice(products-1).some(h=>normalizar(h)===normalizar(label)))throw Error('Revise o nome de '+item.name);
+      slot={name:label,plan:false,col:0};
+      slots.push(slot);
+      names.push(label);
+    }
+    if(slot){
+      slot.plan=slot.plan || item.key.startsWith('package:');
+      catalog.set(slot,item);
+    }
+  }
+  const sorted=ordemLancamentos(slots), target=sorted.length+5;
+  if(sorted.every((s,i)=>s.col===i+5))return false;
+  if(target<products || new Set(slots.map(slot=>normalizar(slot.name))).size!==slots.length)
+    throw Error('Confira possíveis nomes duplicados em '+sheet.getName());
+  const extra=target-products, tail=slots.filter(s=>s.col>=products);
+  const id=sheet.getSheetId(), affected=controls.filter(r=>Number(r[0])===id);
+  const destinations=new Map(sorted.map((s,i)=>[s.col,i+5]));
+  const first=products+12;
+  if(tail.some((s,i)=>s.col!==first+i))throw Error('Confira as colunas adicionais de '+sheet.getName());
+  if(tail.some(s=>values.some((row,i)=>(i===0 || i>=35) && (formulas[i][s.col-1] || row[s.col-1]!==''))))throw Error('Há dados adicionais abaixo dos serviços.');
+  if(sorted.length>33 || values.slice(products-4,sorted.length+1).some((r,i)=>r[0]!=='' || r[1]!=='' || formulas[products-4+i][0] || formulas[products-4+i][1]))throw Error('Reserve espaço na tabela de preços de '+sheet.getName());
+  // Snapshot addresses before moving. Manual overrides share the new address
+  // with their old control but never receive its automatic formula.
+  const updates=affected.map(r=>{
+    const [,letters,line]=/^([A-Z]+)(\d+)$/.exec(r[1]);
+    const c=indiceMachado(letters), n=Number(line);
+    const next=(n>=3 && n<=35 && destinations.has(c))?destinations.get(c):
+      c<products?c:c+extra-(c>=first+tail.length?tail.length:0);
+    return [r,coluna(next)+line,formulas[n-1]?.[c-1]===r[4]];
+  });
+  if(tail.length && sheet.getRange(2,first,34,tail.length).getMergedRanges().length)throw Error('Há células mescladas na área de serviços.');
+  const tmp=sheet.getMaxColumns()+1;
+  const before=values.slice(3,35).map(row=>row.slice(products-1,products+4));
+  const actualHeaders=sheet.getRange(3,1,1,heads.length).getValues()[0];
+  if(actualHeaders.some((h,i)=>String(h)!==heads[i]))throw Error('Cabeçalhos alterados durante a sincronização.');
+  if (affected.some(r=>r[2].endsWith('|serviceSales') && ![true,false].some(e=>JSON.parse(r[3])===totalMachado(products,Number(r[1].match(/\d+$/)[0]),e))))
+    throw Error('Confira a base dos totais de '+sheet.getName());
+  if(sheet.getRange(2,1,sorted.length,2).getMergedRanges().length ||
+     sheet.getRange(3,5,33,products-5).getMergedRanges().length)throw Error('Desfaça as mesclagens na área de serviços.');
+  sheet.insertColumnsAfter(tmp-1,sorted.length+2);
+  sheet.getRange(2,1,products-5,2).moveTo(sheet.getRange(2,tmp+sorted.length,products-5,2));
+  sheet.getRange(3,5,33,products-5).moveTo(sheet.getRange(3,tmp,33,products-5));
+  if(tail.length)sheet.getRange(2,first,34,tail.length).moveTo(sheet.getRange(2,tmp+products-5,34,tail.length));
+  // All remaining cells of the detached block were checked above.
+  if(tail.length)sheet.deleteColumns(first,tail.length);
+  if(extra)sheet.insertColumnsBefore(products,extra);
+  const start=tmp+extra-tail.length;
+  const priceStart=start+sorted.length;
+  for(let i=0;i<sorted.length;i++){
+    const slot=sorted[i], dest=i+5, item=catalog.get(slot);
+    if(slot.col && slot.col<products){
+      sheet.getRange(3,start+slot.col-5,33,1).moveTo(sheet.getRange(3,dest,33,1));
+      sheet.getRange(slot.col-3,priceStart,1,2).moveTo(sheet.getRange(i+2,1,1,2));
+    }else{
+      sheet.getRange(i+2,1).setValue(slot.name);
+      if(slot.col){
+        const source=start+slot.col-first+products-5;
+        sheet.getRange(2,source).moveTo(sheet.getRange(i+2,2));
+        sheet.getRange(3,source,33,1).moveTo(sheet.getRange(3,dest,33,1));
+      }else{
+        sheet.getRange(3,dest).setValue(slot.name);
+        const price=priceRows.get(item.key)?.[1];
+        if(price)sheet.getRange(i+2,2).setFormula("='Serviços e preços'!B"+price);
+      }
+    }
+  }
+  SpreadsheetApp.flush();
+  if(!sheet.getRange(2,start,34,sorted.length+2).isBlank()) throw Error('Confira o espaço temporário da ordenação.');
+  sheet.deleteColumns(start,sorted.length+2);
+  const movedRange=sheet.getDataRange(), moved=movedRange.getFormulas(), result=movedRange.getValues();
+  for(const [source,dest] of destinations){
+    if(!source)continue;
+    for(let i=2;i<=34;i++)if(String(values[i][source-1])!==String(result[i][dest-1]))
+      throw Error('Confira o serviço em '+coluna(dest)+(i+1));
+  }
+  if(before.some((row,i)=>row.some((v,j)=>String(v)!==String(result[i+3][target-1+j]))))
+    throw Error('Confira os totais de '+sheet.getName());
+  for(const [r,address,managed] of updates){
+    r[1]=address;
+    if(r[2].endsWith('|serviceSales')){
+      const line=Number(address.match(/\d+$/)[0]);
+      const base=JSON.parse(r[3]);
+      for(const expenses of [true,false])if(base===totalMachado(products,line,expenses)){
+        r[3]=JSON.stringify(totalMachado(target,line,expenses));
+        r[4]=r[4].replace(base.slice(1),JSON.parse(r[3]).slice(1));
+      }
+    }
+    if(managed){
+      const actual=moved[Number(address.match(/\d+$/)[0])-1][indiceMachado(address.replace(/\d/g,''))-1];
+      if(!actual.includes('"'+r[2]+'"'))throw Error('Confira o vínculo em '+address);
+      r[4]=actual;
+    }
+  }
+  return true;
+}
+
+function estilizarLancamentos(sheet,products,monthKey) {
+  const count=products-5;
+  sheet.getRange(3,4,1,products+1).setBackground('#155442').setFontColor('#ffffff').setFontWeight('bold').setWrap(true).setVerticalAlignment('middle').setHorizontalAlignment('center');
+  sheet.getRange(4,5,31,count).setBackgrounds(Array.from({length:31},(_,i)=>Array(count).fill(i%2?'#edf4ef':'#ffffff'))).setFontColor('#193e33').setHorizontalAlignment('center');
+  sheet.getRange(35,5,1,count).setBackground('#155442').setFontColor('#ffffff').setFontWeight('bold');
+  sheet.getRange(2,1,count,2).setBackgrounds(Array.from({length:count},(_,i)=>Array(2).fill(i%2?'#edf4ef':'#ffffff'))).setFontColor('#193e33').setWrap(true);
+  sheet.setColumnWidth(1,215);
+  sheet.setColumnWidths(5,count,119);
+  sheet.setColumnWidth(4,64);
+  if(sheet.getRange('D3').isBlank())sheet.getRange('D3').setValue('Dia');
+  sheet.setRowHeight(3,62);
+  sheet.setFrozenRows(3);
+  sheet.getRange(1,1,3,products+4).setTextRotation(0).setVerticalAlignment('middle');
+  const header=sheet.getRange(1,1,1,2);
+  if(header.getValues()[0].every(v=>!String(v).trim()) && !header.getFormulas()[0].some(Boolean))
+    header.setValues([['Serviços e convênios','Preço (R$)']]);
+  header.setBackground('#155442').setFontColor('#ffffff').setFontWeight('bold').setVerticalAlignment('middle');
+  sheet.setRowHeightsForced(1,1,32);
+  sheet.getRange(1,4,1,products+1).setBackground('#155442').setFontColor('#ffffff').setFontWeight('bold');
+  sheet.getRange('B1').setHorizontalAlignment('center');
+  sheet.getRange('D1').setFontSize(10);
+  sheet.getRange(2,1,count,2).setFontSize(10);
+  sheet.getRange(3,5,1,count).setFontSize(10);
+  sheet.getRange(2,1,count,2).setVerticalAlignment('middle');
+  // Keep the date cell D1 in place. Split only the two empty title bands
+  // crossing the day boundary, never any merged expense or summary ranges.
+  const bands=sheet.getRange('D1:D2').getMergedRanges();
+  if(bands.every(r=>r.getColumn()===4 && r.getNumRows()===1 && r.getLastColumn()===products+4)){
+    for(const band of bands)band.breakApart();
+    const month=sheet.getRange('D1');
+    if(month.isBlank())month.setNumberFormat('@').setValue(monthKey.slice(5)+'/'+monthKey.slice(0,4));
+    else if(month.getValue() instanceof Date)month.setNumberFormat('mmm/yy');
+    month.setBackground('#155442').setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center');
+    if(sheet.getRange('E1').isBlank())sheet.getRange('E1').setValue('Serviços');
+    sheet.getRange(2,4,1,products+1).setBackground('#e1efe8');
+    if(sheet.getFrozenColumns()<4)sheet.setFrozenColumns(4);
+  }
+  sheet.getRange(4,4,31,1).setBackground('#d8eae1').setFontWeight('bold').setFontColor('#155442').setHorizontalAlignment('center');
+  sheet.getRange(4,products,31,3).setBackgrounds(Array.from({length:31},(_,i)=>Array(3).fill(i%2?'#edf4ef':'#ffffff'))).setFontColor('#193e33');
+  sheet.getRange(4,products+4,31,1).setBackground('#d8eae1').setFontWeight('bold').setFontColor('#155442');
+  sheet.getRange(35,4,1,products+1).setBackground('#155442').setFontColor('#ffffff').setFontWeight('bold');
+  sheet.setColumnWidths(products,3,110);
+  sheet.setColumnWidth(products+4,128);
+}
+
+
+function conferenciaMensal(book, monthKey, sheet, sourcesByColumn, separator, lastDay, hasReceipts, totalColumn) {
   const title = 'Conferência ' + monthKey;
   const marker = 'Serviços e planos';
   let view = book.getSheetByName(title);
@@ -168,7 +341,7 @@ function conferenciaMensal(book, monthKey, sheet, sourcesByColumn, separator, la
     const sales = key => vinculoFormula(0, prefix + key, separator).slice(3);
     const published = '=' + sales('serviceSales') + '+' + sales('products') + '-' + sales('discounts');
     const difference = col => '=ROUND(H' + (day+1) + '-' + col + (day+1) + separator + '2)';
-    const row = [day, hasReceipts ? '=' + sales('received') : published, '=' + tab + 'V' + (day + 3), difference('G')];
+    const row = [day, hasReceipts ? '=' + sales('received') : published, '=' + tab + coluna(totalColumn) + (day + 3), difference('G')];
     if (detail) row.push(published, difference('J'));
     audit.push(row);
   }
@@ -214,7 +387,7 @@ function conferenciaMensal(book, monthKey, sheet, sourcesByColumn, separator, la
     if (!occupied(i,j+5)) continue;
     const template = i===audit.length-1 ? /^=SUM\([G-K]2:[G-K]\d+\)$/ :
       j===1 || j===4 ? /^=SUMIF\(.*_Machado Dados.*\)$/ :
-      j===2 ? /^='?[A-Za-zÇç]+'?!V\d+$/ : /^=ROUND\(H\d+-[GJ]\d+[,;]2\)$/;
+      j===2 ? /^='?[A-Za-zÇç]+'?![A-Z]+\d+$/ : /^=ROUND\(H\d+-[GJ]\d+[,;]2\)$/;
     if (!template.test(formulas[i][j+5])) audit[i][j]=preserved(i,j+5);
   }
   view.getRange(1,6,audit.length,width).setValues(audit);
@@ -261,12 +434,13 @@ function sincronizarPlanilha(connection) {
     const feed = requestMachado('feed',undefined,connection);
     if (feed.spreadsheet_id !== connection.spreadsheetId) throw new Error('A conexão aponta para outra planilha.');
     if (!feed.enabled) return;
-    const properties=PropertiesService.getScriptProperties(),cacheKey='sync-v7-'+connection.spreadsheetId;
+    const properties=PropertiesService.getScriptProperties(),cacheKey='sync-v11-'+connection.spreadsheetId;
     if(feed.fingerprint&&properties.getProperty(cacheKey)===feed.fingerprint&&Date.now()-Number(properties.getProperty(cacheKey+'-inspected'))<30*60*1000){
       requestMachado('heartbeat',{},connection);return;
     }
     const totals = new Map(), headersSeen = new Set(), manualCells = [], resumed = [];
     const currentMonth = feed.current_month || feed.starts_on.slice(0,7);
+    const inputMonth = currentMonth < feed.year+'-01' ? feed.year+'-01' : currentMonth;
     // Each source is aggregated by date/key on the server. Reject a malformed
     // snapshot before touching the workbook instead of guessing which row wins.
     const keys = new Set();
@@ -327,9 +501,18 @@ function sincronizarPlanilha(connection) {
       if (monthKey < feed.starts_on.slice(0, 7)) continue;
       if (monthKey < currentMonth) continue;
       const emptyFuture = monthKey > currentMonth && !feed.rows.some(r=>r.date.startsWith(monthKey)) && !resume.size && layout.length<4000;
-      if(emptyFuture && done.has(monthKey)){
+      if(emptyFuture && monthKey!==inputMonth && done.has(monthKey)){
         sheet.getDataRange().getValues()[2].forEach((v,i)=>{if(v && (i>=29 || i>=4 && i<17)) headersSeen.add(String(v));});
         continue;
+      }
+      // Older templates can be left in their original layout by configuration.
+      const ordered = connection.alphabetical !== false && monthKey===inputMonth;
+      const organized = ordered && organizarLancamentos(sheet,feed,controls,priceRows,monthKey);
+      if(organized){
+        salvarControles(controlSheet,controls);
+        controlsByCell.clear();
+        for(const row of controls)controlsByCell.set(row[0]+'|'+row[1],row);
+        SpreadsheetApp.flush();
       }
       const values = sheet.getDataRange().getValues();
       const formulas = sheet.getDataRange().getFormulas();
@@ -337,9 +520,13 @@ function sincronizarPlanilha(connection) {
       const productsColumn = headers.findIndex(value => normalizar(value) === 'PRODUTOS') + 1;
       const discountsColumn = headers.findIndex(value => normalizar(value) === 'DESCONTOS') + 1;
       const totalColumn = headers.findIndex(value => normalizar(value) === 'TOTAL') + 1;
-      const manualExpenses = discountsColumn===19 && normalizar(headers[19])==='SAIDASMANUAIS';
-      if (productsColumn!==18 || (discountsColumn!==20 && !manualExpenses) || totalColumn!==22) throw new Error('Revise os cabeçalhos de ' + sheet.getName() + '.');
-      const serviceHeaders = headers.filter((value,index) => value && index >= 4 && (index < productsColumn - 1 || index >= 29));
+      const manualExpenses = discountsColumn===productsColumn+1 && normalizar(headers[productsColumn+1])==='SAIDASMANUAIS';
+      if (productsColumn<18 || (discountsColumn!==productsColumn+2 && !manualExpenses) || totalColumn!==productsColumn+4) throw new Error('Revise os cabeçalhos de ' + sheet.getName() + '.');
+      if(ordered && (organized || !properties.getProperty(cacheKey+'-style-'+monthKey))) {
+        estilizarLancamentos(sheet,productsColumn,monthKey);
+        properties.setProperty(cacheKey+'-style-'+monthKey,'1');
+      }
+      const serviceHeaders = headers.filter((value,index) => value && index >= 4 && (index < productsColumn - 1 || index >= productsColumn+11));
       serviceHeaders.forEach(header => headersSeen.add(header));
       const adjustmentColumn = totalColumn - 1;
       // Only retire recognized links. A typed adjustment or custom formula
@@ -367,8 +554,14 @@ function sincronizarPlanilha(connection) {
       const sources = feed.catalog.filter(item => !item.key.startsWith('commission:'));
       const columnFor = new Map();
       const sourcesByColumn = new Map();
-      const legacyKey = {5:'CORTE',6:'BARBA',7:'PLANOPRATA',8:'PLANOOURO',9:'PLANODIAMANTE',10:'ACABAMENTO',11:'BARBAEXPRESS',12:'SOBRANCELHA',13:'DEPILACAO',14:'HIDRATACAO',15:'SELAGEM',16:'RELAXAMENTO',17:'COLORACAO'};
-      let lastColumn = Math.max(29, headers.length, sheet.getLastColumn());
+      const legacyKey = ordered ? {} : {5:'CORTE',6:'BARBA',7:'PLANOPRATA',8:'PLANOOURO',9:'PLANODIAMANTE',10:'ACABAMENTO',11:'BARBAEXPRESS',12:'SOBRANCELHA',13:'DEPILACAO',14:'HIDRATACAO',15:'SELAGEM',16:'RELAXAMENTO',17:'COLORACAO'};
+      // Existing keys stay attached to their items even if the header is a legacy alias.
+      if(ordered)for(const control of controls){
+        if(Number(control[0])!==sheet.getSheetId())continue;
+        const c=indiceMachado(control[1].replace(/\d/g,''));
+        if(c>=5 && c<productsColumn && !legacyKey[c])legacyKey[c]=control[2].split('|')[1];
+      }
+      let lastColumn = Math.max(productsColumn+11, headers.length, sheet.getLastColumn());
       const missing = new Set();
       for (const item of sources) {
         const label = feed.mappings[item.key] || (normalizar(item.name) === 'DEPILACAOORELHA' ? item.name : destinoPadrao(item.name, serviceHeaders));
@@ -382,6 +575,7 @@ function sincronizarPlanilha(connection) {
         const hasChanges = rows.some(row => row.key === item.key);
         if (!col && !hasChanges && item.active !== true) continue;
         if (!col) {
+          if(ordered && /^(service|package):/.test(item.key))throw Error('Revise o serviço '+item.name);
           col = ++lastColumn;
 
           sheet.getRange(3, col).setValue(chosen.startsWith('=') ? "'" + chosen : chosen);
@@ -390,7 +584,7 @@ function sincronizarPlanilha(connection) {
           headers[col - 1] = chosen;
           headersSeen.add(chosen);
         }
-        if (col <= 4 || col >= productsColumn && col <= 29)
+        if (col <= 4 || col >= productsColumn && col <= productsColumn+11)
           throw new Error('O vínculo de ' + item.name + ' precisa apontar para uma coluna de serviço ou plano.');
         const destination = {col, key: legacyKey[col] || normalizar(chosen)};
         columnFor.set(item.key, destination);
@@ -401,7 +595,7 @@ function sincronizarPlanilha(connection) {
       // by Prata/Ouro/Diamante. Remove only connector-owned duplicate cells.
       for (const item of sources.filter(value => value.key.startsWith('package:'))) {
         const destination = columnFor.get(item.key);
-        if (!destination || destination.col < 7 || destination.col > 9) continue;
+        if (ordered || !destination || destination.col < 7 || destination.col > 9) continue;
         for (let col = totalColumn + 1; col <= headers.length; col++) {
           if (normalizar(headers[col - 1]) !== normalizar(item.name)) continue;
           const owned = Array.from({length:31},(_,index) => index + 4).every(row => {
@@ -426,15 +620,15 @@ function sincronizarPlanilha(connection) {
       // below always use the prices charged on each recorded sale.
       for (const [col, items] of sourcesByColumn) {
         if (col > totalColumn) sheet.getRange(4, col, 31, 1).setNumberFormat('0;-0;;@');
-        if (col > 29 && items.length === 1 && !formulas[1]?.[col-1]) {
+        if (col > productsColumn+11 && items.length === 1 && !formulas[1]?.[col-1]) {
           const price = sheet.getRange(2,col);
           const priceRow = priceRows.get(items[0].key)?.[1];
           if (priceRow && (values[1]?.[col-1] == null || values[1][col-1] === '')) price.setFormula("='Serviços e preços'!B" + priceRow);
         }
-        if (col < 5 || col > 17) continue;
+        if (col < 5 || col >= productsColumn) continue;
         const priceRow = col - 3;
         const samePrice = items.every(item => item.price === items[0].price);
-        const size = col >= 7 && col <= 9 ? col - 5 : null;
+        const size = !ordered && col >= 7 && col <= 9 ? col - 5 : null;
         const plan = size && items.find(item => item.key.startsWith('package:') && /CONVENIO/.test(normalizar(item.name)));
         const rawLabel = plan ? plan.name : items.length === 1 ? items[0].name : sheet.getRange(3,col).getValue();
         const label = String(rawLabel).startsWith('=') ? "'" + rawLabel : rawLabel;
@@ -445,7 +639,7 @@ function sincronizarPlanilha(connection) {
       }
       // Show the planned four-cut slot without inventing a price or a sale:
       // this package only gets a price when it exists in the app catalog.
-      if (!sourcesByColumn.has(9) && normalizar(headers[8])==='PLANODIAMANTE' && !formulas[5]?.[0] && !formulas[5]?.[1] && !formulas[2]?.[8]) {sheet.getRange('A6').setValue('Convênio 4 cortes');sheet.getRange('B6').clearContent();sheet.getRange('I3').setValue('Convênio 4 cortes');}
+      if (!ordered && !sourcesByColumn.has(9) && normalizar(headers[8])==='PLANODIAMANTE' && !formulas[5]?.[0] && !formulas[5]?.[1] && !formulas[2]?.[8]) {sheet.getRange('A6').setValue('Convênio 4 cortes');sheet.getRange('B6').clearContent();sheet.getRange('I3').setValue('Convênio 4 cortes');}
       for (const row of rows) {
         const dateKey = row.date + '|';
         if (row.key === 'products') { add(dateKey + 'products', row.amount / 100); continue; }
@@ -472,9 +666,9 @@ function sincronizarPlanilha(connection) {
         for (const destination of columnFor.values()) desired.set(coluna(destination.col) + row, {row, col: destination.col, key: date + '|' + destination.key});
         for (const [col, key] of [[productsColumn,'products'],[discountsColumn,'discounts']])
           desired.set(coluna(col) + row, {row, col, key: date + '|' + key});
-        desired.set(coluna(totalColumn) + row, {row, col:totalColumn, key:date+'|serviceSales',base:'=R'+row+(manualExpenses?'-S':'+S')+row+'-T'+row});
+        desired.set(coluna(totalColumn) + row, {row, col:totalColumn, key:date+'|serviceSales',base:totalMachado(productsColumn,row,manualExpenses)});
       }
-      for (const destination of columnFor.values()) if ((destination.col >= 5 && destination.col < productsColumn) || (destination.col > 29 && !formulas[34]?.[destination.col-1] && !values[34]?.[destination.col-1]))
+      for (const destination of columnFor.values()) if ((destination.col >= 5 && destination.col < productsColumn) || (destination.col > productsColumn+11 && !formulas[34]?.[destination.col-1] && !values[34]?.[destination.col-1]))
         desired.set(coluna(destination.col)+'35',{row:35,col:destination.col,key:monthKey+'|'+destination.key+'|amount',base:0});
       const commissionRow = values.findIndex(row => row.some(cell => normalizar(cell) === 'COMISSOES'));
       if (commissionRow >= 0) {
@@ -492,7 +686,7 @@ function sincronizarPlanilha(connection) {
         if (existing) {
           // The installer uses S for discounts and T for manual expenses.
           // Only migrate the previous automatic total if still untouched.
-          if (manualExpenses && target.col===totalColumn && JSON.parse(existing[3])==='=R'+target.row+'+S'+target.row+'-T'+target.row
+          if (manualExpenses && target.col===totalColumn && JSON.parse(existing[3])===totalMachado(productsColumn,target.row,false)
             && formulas[target.row-1]?.[target.col-1]===existing[4]) {
             existing[3]=JSON.stringify(target.base);
             existing[4]=vinculoFormula(target.base, target.key, separator);
@@ -533,10 +727,10 @@ function sincronizarPlanilha(connection) {
       // Summary revenue follows every sale, including newly added services
       // and packages outside the original thirteen template columns.
       if (monthKey === currentMonth && feed.starts_on <= monthKey + '-01') {
-        auditSheet = conferenciaMensal(book, monthKey, sheet, sourcesByColumn, separator, lastDay, hasReceipts);
+        auditSheet = conferenciaMensal(book, monthKey, sheet, sourcesByColumn, separator, lastDay, hasReceipts, totalColumn);
       }
-      const summary = sheet.getRange('S38');
-      if (!formulas[37]?.[18] && (values[37]?.[18] === '' || values[37]?.[18] == null)) summary.setFormula('=V35');
+      const summary = sheet.getRange(38,productsColumn+1);
+      if (!formulas[37]?.[productsColumn] && (values[37]?.[productsColumn] === '' || values[37]?.[productsColumn] == null)) summary.setFormula('='+coluna(totalColumn)+'35');
       if(emptyFuture){
         SpreadsheetApp.flush();
         done.add(monthKey);

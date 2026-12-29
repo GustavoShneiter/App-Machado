@@ -108,7 +108,7 @@ const sandbox=vm.createContext({PropertiesService:{getScriptProperties:()=>({get
   if(url.endsWith('/ack'))ack=JSON.parse(options.payload)
   return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({data:url.endsWith('/feed')?feed:{recorded:true}})}
  }},console})
-const code=(await readFile('server/sheets-connector.gs','utf8')).replace('/*MACHADO_CONNECTION*/',JSON.stringify({base:'https://example.invalid',spreadsheetId:'test-book',token:'test-token'}))
+const code=(await readFile('server/sheets-connector.gs','utf8')).replace('/*MACHADO_CONNECTION*/',JSON.stringify({base:'https://example.invalid',spreadsheetId:'test-book',token:'test-token',alphabetical:false}))
 vm.runInContext(code,sandbox)
 const sync=()=>vm.runInContext('sincronizarMachado()',sandbox)
 sync()
@@ -367,3 +367,11 @@ feed.rows.push({...feed.rows[1]})
 assert.throws(sync,/Lançamento diário duplicado/)
 assert.equal(annual.getRange('V4').getValue(),40)
 console.log('PASS spreadsheet connector: daily receipt reconciliation, annual layout, alphabetical view, history, manual priority, resume, retries, actual prices, discounts, tips, products, repasses, new services/plans, pause and deletions.')
+
+const ordered = vm.runInContext('ordemLancamentos',sandbox)
+const existing = [{name:'Corte',col:5},{name:'Plano 10',plan:true,col:6},{name:'Água',col:7},{name:'Plano 2',plan:true,col:30}]
+assert.deepEqual(ordered(existing).map(s=>s.col),[7,5,30,6])
+assert.deepEqual(ordered([...existing,{name:'Barba',col:0}]).map(s=>s.col),[7,0,5,30,6])
+assert.equal(vm.runInContext('totalMachado(27,14,false)',sandbox),'=AA14+AB14-AC14')
+assert.equal(vm.runInContext('totalMachado(28,14,true)',sandbox),'=AB14-AC14-AD14')
+assert.equal(vm.runInContext("indiceMachado('AA')",sandbox),27)
