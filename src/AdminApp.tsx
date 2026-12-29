@@ -52,6 +52,7 @@ import { CompanySettings, Packages } from "./BusinessPages";
 import { backend } from "./dataClient";
 import { dismissTopLayer, registerDismissibleLayer } from "./dismissibleLayers";
 import { BackupPanel } from './BackupPanel';
+import { useAgendaView } from './useAgendaView';
 import { AgendaCreateModal } from './AgendaScheduling';
 import { copyText } from './deviceTools';
 import { isAppExperience } from './appExperience';
@@ -80,7 +81,8 @@ const mobileSections = [
   { to: '/admin/configuracoes', label: 'Menu', icon: Menu },
 ];
 
-export function AdminLayout() {
+export function AdminLayout({ accountId }: { accountId: string }) {
+  const agendaView = useAgendaView("admin:" + accountId);
   const [sidebar, setSidebar] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('machado:sidebar-collapsed') === 'true');
   const [newAppointment, setNewAppointment] = useState(false);
@@ -205,7 +207,7 @@ export function AdminLayout() {
         ) : (
           <div className="section-transition" key={location.pathname}><Routes>
             <Route index element={<Dashboard />} />
-            <Route path="agenda" element={<Agenda />} />
+            <Route path="agenda" element={<Agenda calendar={agendaView} />} />
             <Route
               path="clientes"
               element={
@@ -463,4 +465,4 @@ function SettingsPage() {
   );
 }
 
-export default function AdminApp() { return <AdminAccess><NativeBackHandler /><OperationsProvider><AdminLayout /></OperationsProvider></AdminAccess> }
+export default function AdminApp() { return <AdminAccess>{accountId => <><NativeBackHandler /><OperationsProvider><AdminLayout accountId={accountId} /></OperationsProvider></>}</AdminAccess> }

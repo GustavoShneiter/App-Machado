@@ -1,14 +1,17 @@
 import {AgendaSchedule} from "./AgendaSchedule"
 import {resolveAgendaProfessionals} from "./agendaLayout"
-import {Capacitor} from "@capacitor/core"
 import {CustomerLookup} from "./CustomerLookup"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CommissionFields } from "./CommissionFields";
+import { CommandPayment } from "./CommandPayment";
 import { createPortal } from "react-dom";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import type { AgendaView } from "./useAgendaView";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useOperations } from "./OperationsStore";
 import { useCatalog } from "./CatalogStore";
 import {
+  cashBalance,
+  receivedInSession,
   commandServiceValue,
   commandGrossItemsValue,
   commandTotal,
@@ -449,20 +452,19 @@ export function AppointmentModal({
   );
 }
 
-export function Agenda({ professionalOnly = false }: { professionalOnly?: boolean } = {}) {
+export function Agenda({ calendar, professionalOnly = false }: { calendar: AgendaView; professionalOnly?: boolean }) {
   const { data, run, busy, error } = useOperations();
   const { professionals } = useCatalog();
   const navigate = useNavigate();
-  const [date, setDate] = useState(dayKey());
-  const [professional, setProfessional] = useState("");
-  const multi=!professionalOnly&&!Capacitor.isNativePlatform();
-  const [selected,setSelected]=useState<string[]|null>(null),[choosingProfessionals,setChoosingProfessionals]=useState(false),[slotProfessional,setSlotProfessional]=useState('');
+  const { date, setDate, professional, setProfessional, selected, setSelected, view, setView } = calendar;
+  const multi = !professionalOnly;
+  const [choosingProfessionals,setChoosingProfessionals]=useState(false),[slotProfessional,setSlotProfessional]=useState('');
   const [focused, setFocused] = useState<Appointment | null>(null);
   const [focusedBlock, setFocusedBlock] = useState<ScheduleBlock | null>(null);
   const [slotChoice, setSlotChoice] = useState("");
   const [blocksOpen, setBlocksOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [view, setView] = useState('list'), [filtersOpen, setFiltersOpen] = useState(false), [search, setSearch] = useState('');
+  const [filtersOpen, setFiltersOpen] = useState(false), [search, setSearch] = useState('');
   useEffect(() => { const open = () => {setSlotProfessional('');setSlotChoice('new')}; window.addEventListener('agenda:create',open); return () => window.removeEventListener('agenda:create',open); }, []);
   const [confirmation, setConfirmation] = useState<Appointment | null>(null);
   const [removing, setRemoving] = useState<Appointment | null>(null);
@@ -582,7 +584,7 @@ export function Agenda({ professionalOnly = false }: { professionalOnly?: boolea
         <Modal title="Agendamento" close={() => setFocused(null)}>
           <AppointmentIdentity appointment={focused} {...(agendaCommandSummary(focused)??{})} />
           <div className="row-actions agenda-detail-actions">
-            {data.commands.some(c=>c.appointment_id===focused.id)&&<button className="primary agenda-payment-action" onClick={()=>navigate((professionalOnly?'/profissional/atendimentos':'/admin/comandas')+'?comanda='+data.commands.find(c=>c.appointment_id===focused.id)?.id)}>Ver atendimento e pagamento</button>}
+            {data.commands.some(c=>c.appointment_id===focused.id)&&<button className="primary agenda-payment-action" onClick={()=>navigate((professionalOnly?'/profissional/atendimentos':'/admin/comandas')+'?comanda='+data.commands.find(c=>c.appointment_id===focused.id)?.id, { state: { fromAgenda: true } })}>Ver atendimento e pagamento</button>}
             {!["arrived", "in_service", "completed", "cancelled", "no_show"].includes(focused.status) && <button className="outline" disabled={busy} onClick={() => { setFocused(null); setConfirmation(focused); }}>Faltou</button>}
             {(!professionalOnly || !['completed','cancelled','no_show'].includes(focused.status)) && <button className="danger-button agenda-remove-action" disabled={busy} onClick={() => { setFocused(null); setRemoving(focused); }}>{professionalOnly ? 'Cancelar agendamento' : 'Remover'}</button>}
             <button className="outline agenda-fit-action" onClick={()=>{setSlotProfessional(focused.professional_id);setSlotChoice(new Date(focused.starts_at).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit'}));setFocused(null)}}>Criar encaixe neste horário</button>
@@ -878,7 +880,6 @@ export function Orders({
   const [visibleLimit, setVisibleLimit] = useState(60);
   const [receive, setReceive] = useState("");
   const [returnToDetailsAfterReceive, setReturnToDetailsAfterReceive] = useState(false);
-  const [method, setMethod] = useState("pix");
   const [details, setDetails] = useState("");
   const [commandAction, setCommandAction] = useState("");
   const [productId, setProductId] = useState("");
@@ -908,6 +909,13 @@ export function Orders({
     setSurcharge(String((current?.surcharge_cents ?? 0) / 100));
   };
   const requestedCommand = searchParams.get("comanda") ?? "";
+  const navigate = useNavigate();
+  const location = useLocation();
+  const returnToAgenda = (commandId: string) => {
+    if (location.state?.fromAgenda && requestedCommand === commandId) {
+      navigate(professionalOnly ? "/profissional/agenda" : "/admin/agenda", { replace: true });
+    }
+  };
   const openedRequested = useRef("");
   useEffect(() => {
     const current = data.commands.find(item => item.id === requestedCommand);
@@ -1123,33 +1131,17 @@ export function Orders({
               <p>
                 Total: <strong>{money(total)}</strong>
               </p>
-              {planOnly ? (
-                <div className="command-package used">
-                  <Gift />
-                  <div>
-                    <strong>Sessão coberta pelo plano</strong>
-                    <small>
-                      {packageInfo.name} · {packageInfo.service}
-                    </small>
-                  </div>
-                </div>
-              ) : (
-                <Method value={method} set={setMethod} />
-              )}
-              {error && <p className="form-error">{error}</p>}
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={async () => {
+              <CommandPayment key={receive} total={total} disabled={busy} error={error}
+                label="Confirmar pagamento" plan={planOnly ? packageInfo : null}
+                onConfirm={async receipt => {
                   const action = planOnly ? "close_package_command" : "receive";
-                  if (await run(action, { id: receive, method, ...(professionalOnly ? { expected_total: total } : {}) })) {
+                  if (await run(action, { id: receive, ...receipt })) {
                     setReceive("");
                     setReturnToDetailsAfterReceive(false);
+                    returnToAgenda(receive);
                   }
                 }}
-              >
-                {planOnly ? "Concluir sem cobrança" : "Confirmar pagamento"}
-              </button>
+              />
             </Modal>
           );
         })()}
@@ -1171,7 +1163,7 @@ export function Orders({
           const total = projectedCommandTotal(data, command);
           const grossItemsValue = commandGrossItemsValue(data,command);
           return (
-            <Modal title="Comanda" close={() => setDetails("")}>
+            <Modal title="Comanda" close={() => { setDetails(""); returnToAgenda(command.id); }}>
               {command.status==='closed'&&<button className="outline" disabled={busy} onClick={async()=>{if(window.confirm('Reabrir para editar? O recebimento anterior será estornado no caixa aberto, preservando o histórico. Após editar, registre novamente o pagamento.'))await run('reopen_command',{id:command.id})}}>Reabrir comanda</button>}
               {serviceNotice && <p className="sheet-notice" role="status">{serviceNotice}</p>}
               <div className="command-detail-head">
@@ -1244,8 +1236,9 @@ export function Orders({
                   <button
                     type="button"
                     className="payment"
-                    disabled={command.status !== "awaiting_payment"}
+                    disabled={busy || command.status !== "awaiting_payment"}
                     onClick={() => {
+                      setReturnToDetailsAfterReceive(true);
                       setDetails("");
                       setReceive(command.id);
                     }}
@@ -1332,6 +1325,12 @@ export function Orders({
                 {command.surcharge_cents > 0 && <div><span>Gorjeta</span><strong>+ {money(command.surcharge_cents)}</strong></div>}
               </div>}
               {professionalOnly && command.status === 'open' && appointment && <p className="form-hint">Finalize o atendimento para editar o serviço originalmente agendado ou registrar o pagamento.</p>}
+              {data.payments.filter(p => p.command_id === command.id).map(p =>
+                <p key={p.id} className="payment-record">
+                  <span>{methods[p.method]}{p.reversed_at && ' · Estornado'}</span>
+                  {p.reversed_at ? <s>{money(p.amount_cents)}</s> : <strong>{money(p.amount_cents)}</strong>}
+                </p>
+              )}
               {professionalOnly && command.status === 'closed' && <p className="form-hint">Pagamento registrado. Este atendimento também está pago na gestão. O repasse da comissão é registrado separadamente pela gestão.</p>}
               {professionalOnly && canEdit && commandAction === 'edit-service' && <form className="command-product-form" onSubmit={async event=>{event.preventDefault();if(await run('edit_command_service',{command_id:command.id,item_id:editingService,service_id:serviceId,amount:Math.round(Number(servicePrice)*100)}))setCommandAction('')}}>
                 <h3>Editar serviço realizado</h3>
@@ -1641,7 +1640,7 @@ export function CashManagement({
   };
   return (
     <Page title="Caixa" action={<span className={'cash-state '+(active?'open':'closed')}>{active?'Aberto':'Fechado'}</span>}>
-      <ApprovedCashView receive={id=>{setMethod('pix');setReceive(id)}} pay={(id,entries)=>{setProfessionalId(id);setEntryIds(entries);openDialog('pay')}} open={openDialog}/>
+      <ApprovedCashView receive={setReceive} pay={(id,entries)=>{setProfessionalId(id);setEntryIds(entries);openDialog('pay')}} open={openDialog}/>
       {dialog && (
         <Modal
           title={
@@ -1668,7 +1667,16 @@ export function CashManagement({
             ) : dialog === "open" ? (
               <p>O novo caixa começa zerado. Se houver um caixa aberto, ele será encerrado automaticamente sem contagem física.</p>
             ) : dialog === "close" ? (
-              <p>Confirmar o fechamento deste caixa?</p>
+              active ? <section aria-label="Conferência do caixa">
+                <p>Recebimentos após estornos</p>
+                {Object.entries(methods).map(([key, label]) => {
+                  const total = receivedInSession(data, active, key);
+                  return total !== 0 && <div className="payment-record" key={key}><span>{label}</span><strong>{money(total)}</strong></div>;
+                })}
+                <div className="payment-record"><span>Total recebido</span><strong>{money(receivedInSession(data, active))}</strong></div>
+                <div className="payment-record"><span>Dinheiro na gaveta</span><strong>{money(cashBalance(data, active))}</strong></div>
+                <p>Confirmar o fechamento deste caixa?</p>
+              </section> : <p role="alert">Este caixa já foi fechado.</p>
             ) : (
               <label className="field">
                 <span>Valor (R$)</span>
@@ -1708,7 +1716,7 @@ export function CashManagement({
               </label>
             )}
             {error && <p className="form-error">{error}</p>}
-            <button className="primary" disabled={busy}>
+            <button className="primary" disabled={busy || (dialog === "close" && !active)}>
               Confirmar
             </button>
           </form>
@@ -1727,31 +1735,14 @@ export function CashManagement({
               <p>
                 Total: <strong>{money(total)}</strong>
               </p>
-              {planOnly ? (
-                <div className="command-package used">
-                  <Gift />
-                  <div>
-                    <strong>Sessão coberta pelo plano</strong>
-                    <small>
-                      {packageInfo.name} · {packageInfo.service}
-                    </small>
-                  </div>
-                </div>
-              ) : (
-                <Method value={method} set={setMethod} />
-              )}
-              {error && <p className="form-error">{error}</p>}
-              <button
-                className="primary"
-                disabled={busy || (!active && !planOnly)}
-                onClick={async () => {
+              <CommandPayment key={payment.id} total={total} disabled={busy || (!active && !planOnly)} error={error}
+                label="Pagamento recebido" plan={planOnly ? packageInfo : null}
+                onConfirm={async receipt => {
                   const action = planOnly ? "close_package_command" : "receive";
-                  if (await run(action, { id: payment.id, method }))
+                  if (await run(action, { id: payment.id, ...receipt }))
                     setReceive("");
                 }}
-              >
-                {planOnly ? "Concluir sem cobrança" : "Pagamento recebido"}
-              </button>
+              />
             </Modal>
           );
         })()}
@@ -1771,6 +1762,7 @@ export function Reports() {
     .filter(
       (m) =>
         m.type === "expense" &&
+        !m.command_id &&
         dayKey(m.created_at) >= from &&
         dayKey(m.created_at) <= to,
     )

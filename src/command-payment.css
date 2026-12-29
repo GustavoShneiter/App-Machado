@@ -1,0 +1,52 @@
+.modal-layer .modal:has(> .command-payment) > :is(p, .primary, .command-payment) {
+  margin-inline: 0;
+  max-width: 100%;
+}
+.modal-layer .modal:has(> .command-payment) > .primary {
+  margin-bottom: 0;
+  width: 100%;
+}
+.modal-layer .modal .command-payment {
+  min-width: 0;
+  margin-bottom: 4px;
+}
+.modal-layer .modal .command-payment button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  gap: 4px;
+  padding: 6px;
+  font-size: 13px;
+}
+.modal-layer .modal .command-payment .payment-split {
+  border: 1px dashed var(--green, #177245);
+  color: var(--green, #177245);
+}
+.modal-layer .modal .command-payment button[aria-pressed=true] {
+  background: var(--mint, #e5f6eb);
+  border-color: var(--green, #177245);
+  color: var(--green, #177245);
+}
+.modal-layer .modal .command-payment p { font-size: 13px; padding-top: 12px; margin-bottom: 4px; }
+.modal-layer .modal .payment-portions .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.modal-layer .modal .payment-portions input {
+  text-align: right;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.payment-portions output, .payment-record {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line, #dbe5df);
+  font-variant-numeric: tabular-nums;
+}

@@ -24,7 +24,7 @@ O código privado do conector contém uma credencial. Guarde-o em local privado.
 
 As despesas continuam nos campos manuais da planilha. Os planos históricos Prata, Ouro e Diamante permanecem nos meses copiados. Quando forem cadastrados no app, os vínculos podem ser reconhecidos pelo nome ou escolhidos na configuração.
 
-Novos serviços ganham colunas à direita do mês quando houver movimentação. AJUSTES DO APP concilia gorjetas e diferenças entre preços efetivamente cobrados e os preços fixos históricos. As fórmulas de totais da planilha utilizam a coluna de ajustes já existente no modelo.
+A versão com conferência diária inclui serviços ativos à direita do mês mesmo antes da primeira venda. A aba **Conferência AAAA-MM** mostra os serviços em ordem alfabética e reúne os planos ao final. A lista usa referências às colunas mensais existentes. O total considera os preços cobrados em cada venda e os acréscimos registrados. O conector desativa somente os vínculos antigos de ajustes que consegue identificar.
 
 ## Prioridade manual
 
@@ -65,3 +65,26 @@ As fórmulas geradas respeitam o separador brasileiro. Os resumos históricos de
 - O preparo anual só executa para um ano futuro, recusa lançamentos não zerados no destino e guarda marcadores para não repetir a cópia. As planilhas de origem não são alteradas.
 
 Em 20/11, ambas as conexões foram confirmadas sem erros e sem campos manuais inesperados. O acionador compara a versão dos dados antes de reescrever a planilha; consultas sem mudanças apenas confirmam a conexão. Uma revisão completa periódica e toda mudança de origem reavaliam a proteção manual. Os testes cobrem também as datas convertidas automaticamente pelo Google.
+
+
+## Atualização da conferência diária de dezembro de 2026
+
+Este procedimento descreve a atualização do código. A publicação e a primeira execução no Google precisam de verificação própria.
+
+### Leitura da conferência
+
+- **G** soma pagamentos ativos por data de recebimento em São Paulo e vendas de convênios por data da venda. As parcelas de uma comanda dividida entram uma vez cada. Estornos, vendas de planos canceladas e resgates ficam fora dessa soma.
+- **H** referencia o total diário da coluna V da aba mensal. **I** calcula H menos G. O sinal positivo indica que a planilha está acima dos recebimentos do período.
+- Se as colunas J e K estiverem livres, **J** mostra serviços cobrados, convênios vendidos, produtos e acréscimos, deduzidos os descontos da publicação. **K** calcula H menos J. Uma diferença em K pode corresponder a um lançamento manual. Confira as células antes de concluir a causa.
+- Uma diferença entre J e G pode refletir a data do atendimento, o dia de pagamento ou um caixa ainda aberto. A configuração da unidade determina quando os itens são publicados. O recebimento é apurado diretamente no banco. Se o cabeçalho em G indicar **Itens (R$)**, a versão do servidor ainda não enviou a referência independente.
+- No modelo histórico, R contém produtos, S contém outros valores e T contém descontos. No modelo do instalador anual, S contém descontos e T contém saídas manuais. A coluna V segue o respectivo modelo.
+- A aba de conferência é atualizada no mês corrente quando a integração cobre o mês inteiro. Os meses encerrados ficam preservados. A expansão da lista de serviços desloca o resumo **Composição do app** em A:D e mantém o quadro diário em F:K. A planilha do Google é a fonte da exportação para Excel. O arquivo baixado representa o momento da exportação.
+
+### Atualização da conexão existente
+
+1. Testar em ambiente isolado com `node scripts/test-spreadsheet-sync.mjs`. Para o projeto autônomo do instalador, gerar o pacote com `node scripts/build-google-sheet-installer.mjs` e testar com `node scripts/test-google-sheet-installer.mjs`. O pacote criado em `.private/google-installer` serve ao instalador de novas unidades.
+2. Antes da publicação autorizada, registrar uma versão recuperável da planilha e do Apps Script e confirmar o backup do servidor. Publicar a versão de `server/spreadsheets.mjs` que fornece `receipts` junto do arquivo `server/sheets-connector.gs`. A alteração do servidor por si só não atualiza um Apps Script já instalado.
+3. Para a conexão histórica, abrir o projeto **Machado — Integração do Caixa** na conta proprietária pelo [painel de acionadores](https://script.google.com/home/projects/1PEVG9fqtCYXozMtRnatJTxhJCF0dY8rQyPe2tSxTCDSyL85-rPsv5Qs5/triggers). Confirmar a função agendada `sincronizarMachado` e os identificadores de 2026 e 2027. Manter a declaração privada `const MACHADO` completa, inclusive suas conexões, e atualizar o corpo do conector a partir de `const DATA_SHEET`. O marcador `/*MACHADO_CONNECTION*/` do repositório não contém as credenciais da conta. Não copiar as credenciais para mensagens, logs ou repositórios.
+4. Salvar e executar `sincronizarMachado` uma vez. Manter um único acionador. Usar `instalarMachado` se faltar o acionador. Se o projeto encontrado usar `sincronizarUnidadesMachado`, trata-se do instalador autônomo. Nesse caso preservar as propriedades por usuário e atualizar o pacote gerado no próprio projeto autônomo.
+5. Conferir o resultado nas execuções do Apps Script e o horário no app, em **Relatórios → Planilha de caixa**. Verificar a aba de conferência, os totais do mesmo intervalo, os campos manuais, as fórmulas do resumo e a próxima execução programada. O caso de referência em **DEZEMBRO!R14** tem R$ 45,00 informados manualmente e R$ 5,00 no aplicativo. Preservar a edição e conferir os R$ 40,00 de diferença no dia 11, sem compensação financeira automática.
+6. Se surgir erro, interromper o acionador afetado e conferir a execução antes de repetir a sincronização. Restaurar a versão anterior do código se necessário. Comparar qualquer restauração da planilha com os lançamentos posteriores ao backup para preservar as alterações feitas desde então.

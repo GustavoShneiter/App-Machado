@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 const result = await build({
   stdin: { contents: `
 import assert from 'node:assert/strict'
-import {emptyOperations,commandTotal,commandServiceValue,projectedCommandTotal} from './src/operations'
+import {emptyOperations,cashBalance,cashLedger,receivedInSession,receivedOnDay,summarize,commandTotal,commandServiceValue,projectedCommandTotal} from './src/operations'
 import {buildManagementReport,allocateCents,validReportRange} from './src/reports/metrics'
 import {fixture} from './scripts/operations-fixture.mjs'
 const people=[{id:'p1',nome:'Araújo'},{id:'p2',nome:'Machado'}]
@@ -42,6 +42,23 @@ assert.equal(projectedCommandTotal(upcomingPackage,upcomingPackage.commands[1]),
 const withPackage=buildManagementReport(history,people,'2026-09-18','2026-09-18')
 assert.equal(withPackage.gross,15000,'Package counted only at sale, not again at redemption')
 assert.equal(withPackage.received,11000)
+assert.deepEqual(withPackage.methods,[{method:'pix',amount:11000}])
+assert.equal(summarize(history,'2026-09-18','2026-09-18').gross,withPackage.gross)
+const combined=structuredClone(history)
+combined.items.push({...combined.items[0],id:'prod',command_id:'redeemed',product_id:'pomade',type:'product',service_id:null,unit_price_cents:1999,quantity:2,professional_id:'p2'})
+combined.commands.at(-1).discount_cents=198
+combined.payments.push({...fixture.payments[0],id:'cash',command_id:'redeemed',method:'cash',amount_cents:2000},{...fixture.payments[0],id:'debit',command_id:'redeemed',method:'debit',amount_cents:1800})
+const combo=buildManagementReport(combined,people,'2026-09-18','2026-09-18')
+assert.equal(combo.received,14800)
+assert.equal(combo.gross,18800)
+assert.equal(combo.services,3)
+assert.deepEqual(combo.methods,[{method:'pix',amount:11000},{method:'cash',amount:2000},{method:'debit',amount:1800}])
+for(const who of ['','p1','p2']){
+  const params=['2026-09-18','2026-09-18',who]
+  const summary=summarize(combined,...params), report=buildManagementReport(combined,people,...params)
+  assert.equal(summary.gross,report.gross)
+  assert.equal(summary.received,report.received)
+}
 assert.equal(buildManagementReport(history,people,'2026-09-18','2026-09-18','p1').gross,4000,'Package has no invented barber ownership')
 history.packageSales[0].status='cancelled';assert.equal(buildManagementReport(history,people,'2026-09-18','2026-09-18').gross,8000)
 const reversed=structuredClone(fixture);reversed.payments[0].reversed_at='2026-09-18T20:00:00Z';reversed.commissions[0].status='voided'
@@ -58,6 +75,36 @@ const mixedAll=buildManagementReport(mixed,people,'2026-09-18','2026-09-18')
 const a=buildManagementReport(mixed,people,'2026-09-18','2026-09-18','p1'),b=buildManagementReport(mixed,people,'2026-09-18','2026-09-18','p2')
 assert.equal(a.gross+b.gross,mixedAll.gross);assert.equal(a.received+b.received,mixedAll.received)
 assert.equal(mixedAll.parts.reduce((s,row)=>s+row.amount,0),mixedAll.gross)
+const split=structuredClone(mixed)
+split.payments=[{...mixed.payments[0],method:'cash',amount_cents:1},{...mixed.payments[0],id:'remainder',method:'credit',amount_cents:5998}]
+split.movements.push({...fixture.movements[0],id:'undo',type:'expense',amount_cents:-4000},
+  {...fixture.movements[0],id:'first',payment_method:'cash',amount_cents:1},
+  {...fixture.movements[0],id:'second',payment_method:'credit',amount_cents:5998})
+assert.equal(receivedInSession(split,split.sessions[0]),5999)
+assert.equal(receivedInSession(split,split.sessions[0],'pix'),0)
+assert.equal(receivedInSession(split,split.sessions[0],'cards'),5998)
+assert.equal(receivedOnDay(split,'2026-09-18','cash'),1)
+for(const who of ['','p1','p2']){
+  const params=['2026-09-18','2026-09-18',who]
+  const {methods,...actual}=buildManagementReport(split,people,...params)
+  const {methods:single,...expected}=buildManagementReport(mixed,people,...params)
+  assert.deepEqual(actual,expected)
+  assert.deepEqual(methods,who?[]:[{method:'credit',amount:5998},{method:'cash',amount:1}])
+  assert.deepEqual(single,who?[]:[{method:'pix',amount:5999}])
+  assert.equal(summarize(split,...params).received,summarize(mixed,...params).received)
+}
+assert.equal(cashBalance(split,split.sessions[0]),9001)
+assert.equal(cashLedger(split,{sessionId:'cash1'}).balance,4999)
+assert.equal(cashLedger(split,{sessionId:'cash1',method:'pix'}).balance,0)
+const undone=structuredClone(split)
+undone.payments.forEach(row=>row.reversed_at='2026-09-18T17:00:00Z')
+undone.movements.push(...undone.movements.slice(-2).map(m=>({...m,id:'undo-'+m.id,type:'expense',amount_cents:-m.amount_cents})))
+assert.equal(cashBalance(undone,undone.sessions[0]),9000)
+assert.equal(receivedInSession(undone,undone.sessions[0]),0)
+const afterUndo=buildManagementReport(undone,people,'2026-09-18','2026-09-18')
+assert.equal(afterUndo.received,0)
+assert.equal(afterUndo.expenses,1000)
+assert.deepEqual(afterUndo.methods,[])
 const lateNight=structuredClone(fixture);lateNight.commands[0].appointment_id=null;lateNight.commands[0].closed_at='2026-09-19T01:00:00Z'
 assert.equal(buildManagementReport(lateNight,people,'2026-09-18','2026-09-18','p1').gross,4000,'Date is the barbershop timezone, not UTC day')
 const empty=buildManagementReport(emptyOperations,people,'2026-09-18','2026-09-18');assert.equal(empty.gross,0);assert.equal(empty.people.length,2);assert.equal(empty.parts.length,0);assert.equal(empty.timeline[0].amount,0)

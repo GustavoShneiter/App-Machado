@@ -87,7 +87,7 @@ export async function professionalCommandAction(client,id,action,payload) {
  if(!uuid(commandId))throw fail('Atendimento inválido.')
  // Same lock order as office_action: active drawer, then command. Concurrent receipts serialize.
  const receiving=action==='receive',method=payload.method??'pix'
- if(receiving&&!['cash','pix','debit','credit','other'].includes(method))throw fail('Forma de pagamento inválida.')
+ if(receiving&&!Object.hasOwn(payload,'payments')&&!['cash','pix','debit','credit','other'].includes(method))throw fail('Forma de pagamento inválida.')
  const session=receiving?(await client.query('select id from cash_sessions where closed_at is null order by opened_at desc limit 1 for update')).rows[0]:null
  const group=(await client.query(ownCommands+' and c.id=$2',[id,commandId])).rows[0]
  if(!group)throw fail('Este atendimento não está disponível no seu acesso. Procure a gestão.',403)
@@ -146,8 +146,7 @@ export async function professionalCommandAction(client,id,action,payload) {
    if(!session)throw fail('Peça à gestão para abrir o caixa antes de receber.')
    if(!Number.isSafeInteger(payload.expected_total)||payload.expected_total!==total)throw fail('O total do atendimento mudou. Atualize os dados antes de confirmar o pagamento.',409)
    if(total<=0)throw fail('Defina o valor dos serviços antes de receber.')
-   await client.query('insert into payments(command_id,method,amount_cents,recorded_by) values($1,$2,$3,auth.uid())',[commandId,method,total])
-   await client.query("insert into cash_movements(session_id,type,amount_cents,payment_method,notes,created_by,command_id) values($1,'sale',$2,$3,'Recebimento de comanda',auth.uid(),$4)",[session.id,total,method,commandId])
+   await client.query("select record_command_payments($1,$2,$3,$4,'pix')",[commandId,session.id,total,payload])
   }
   await client.query("update commands set status='closed',closed_at=now() where id=$1",[commandId])
   return {id:commandId}

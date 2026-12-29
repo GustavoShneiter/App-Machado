@@ -13,11 +13,11 @@ assert.equal(subtractBaseline([],original)[0].quantity,-4)
 // In-memory Sheets adapter. Tests the actual connector code without real accounts.
 let nextId=1
 class Sheet {
- constructor(name){this.name=name;this.id=nextId++;this.rows=1000;this.columns=29;this.cells=new Map();this.formats=new Map();this.hiddenColumns=new Set()}
+ constructor(name){this.name=name;this.id=nextId++;this.rows=1000;this.columns=29;this.cells=new Map();this.formats=new Map();this.hiddenColumns=new Set();this.widths=new Map()}
  getName(){return this.name} getSheetId(){return this.id}
  getMaxRows(){return this.rows} getMaxColumns(){return this.columns}
  insertRowsAfter(_,count){this.rows+=count} insertColumnsAfter(_,count){this.columns+=count}
- hideSheet(){} hideColumns(column){this.hiddenColumns.add(column)} setColumnWidth(){}
+ hideSheet(){} hideColumns(column){this.hiddenColumns.add(column)} setColumnWidth(col,width){this.widths.set(col,width)} setFrozenRows(n){this.frozen=n} setRowHeight(){} setRowHeights(){}
  getLastRow(){return Math.max(1,...[...this.cells.keys()].map(key=>Number(key.split(',')[0])))}
  getLastColumn(){return Math.max(1,...[...this.cells.keys()].map(key=>Number(key.split(',')[1])))}
  getRange(row,col,height=1,width=1){
@@ -33,8 +33,20 @@ class Sheet {
    setValues(values){for(let r=0;r<height;r++)for(let c=0;c<width;c++)sheet.cells.set((row+r)+','+(col+c),values[r][c]);return this},
    setValue(value){return this.setValues([[value]])},setFormula(value){return this.setValue(value)},
    setFormulas(values){return this.setValues(values)},
+   insertCells(direction){
+    assert.equal(direction,'ROWS')
+    for(let r=sheet.getLastRow();r>=row;r--)for(let c=col;c<col+width;c++){
+     const key=r+','+c
+     if(!sheet.cells.has(key))continue
+     const v=raw(r,c)
+     const formula=typeof v==='string'?v.replace(/^=SUM\(C2:C(\d+)\)$/,(_,n)=>'=SUM(C2:C'+(Number(n)>=row?Number(n)+height:n)+')'):v
+     sheet.cells.set((r+height)+','+c,formula)
+     sheet.cells.delete(key)
+    }
+    return this
+   },
    clearContent(){return this.setValues(Array.from({length:height},()=>Array(width).fill('')))},
-   setBackground(){return this},setFontColor(){return this},setNumberFormat(format){for(let r=0;r<height;r++)for(let c=0;c<width;c++)sheet.formats.set((row+r)+','+(col+c),format);return this},
+   setBackgrounds(colors){assert.equal(colors.length,height);assert.equal(colors[0].length,width);return this},setNote(){return this},setFontWeight(){return this},setWrap(){return this},setVerticalAlignment(){return this},setBackground(){return this},setFontColor(){return this},setNumberFormat(format){for(let r=0;r<height;r++)for(let c=0;c<width;c++)sheet.formats.set((row+r)+','+(col+c),format);return this},
   }
  }
  getDataRange(){return this.getRange(1,1,this.getLastRow(),this.getLastColumn())}
@@ -55,8 +67,21 @@ let locale='en_US'
 const book={getSpreadsheetTimeZone:()=>'UTC',getSpreadsheetLocale:()=>locale,getId:()=> 'test-book',getSheets:()=>sheets,getSheetByName:name=>sheets.find(s=>s.name===name),insertSheet:name=>{const next=new Sheet(name);sheets.push(next);return next}}
 function evaluate(value,owner=sheet){
  if(typeof value!=='string'||!value.startsWith('='))return value
+ if(value.startsWith("='Serviços e preços'!B"))return book.getSheetByName('Serviços e preços').getRange(value.split('!')[1]).getValue()
  const cell=value.match(/^=([A-Z]+\d+)$/)
  if(cell)return owner.getRange(cell[1]).getValue()
+ const linked=value.match(/^='?([^'!]+)'?!([A-Z]+\d+)$/)
+ if(linked)return book.getSheetByName(linked[1]).getRange(linked[2]).getValue()
+ const sum=value.match(/^=SUM\((?:'?([^'!]+)'?!)?([A-Z]+\d+:[A-Z]+\d+)\)$/)
+ if(sum)return (sum[1]?book.getSheetByName(sum[1]):owner).getRange(sum[2]).getValues().flat().reduce((n,v)=>n+Number(v),0)
+ const round=value.match(/^=ROUND\((H\d+)-([GJ]\d+)[,;]2\)$/)
+ if(round)return Math.round((owner.getRange(round[1]).getValue()-owner.getRange(round[2]).getValue())*100)/100
+ if(value.startsWith('=SUMIF(')){
+  const terms=value.match(/[+-]?SUMIF\([^)]+\)/g)
+  return terms.reduce((total,term)=>total+(term.startsWith('-')?-1:1)*evaluate('=0+'+term.replace(/^[+-]/,''),owner),0)
+ }
+ const expenses=value.match(/^=([A-Z]+\d+)-([A-Z]+\d+)-([A-Z]+\d+)$/)
+ if(expenses)return Number(owner.getRange(expenses[1]).getValue())-Number(owner.getRange(expenses[2]).getValue())-Number(owner.getRange(expenses[3]).getValue())
  const running=value.match(/^=([A-Z]+\d+)\+([A-Z]+\d+)-([A-Z]+\d+)$/)
  if(running)return Number(owner.getRange(running[1]).getValue())+Number(owner.getRange(running[2]).getValue())-Number(owner.getRange(running[3]).getValue())
  const wrapped=value.match(/^=\((.+)\)\+SUMIF\('[^']+'!\$A\$2:\$A\$20000[,;]"([^"]+)"[,;]'[^']+'!\$B\$2:\$B\$20000\)$/)
@@ -76,7 +101,7 @@ let feed={enabled:true,spreadsheet_id:'test-book',year:2026,starts_on:'2026-11-1
  catalog:[{key:'service:cut',name:'Corte de cabelo',price:4000},{key:'package:silver',name:'Plano Prata',price:6800},{key:'service:barba',name:'Barbo terapia',price:3500}],rows:[]}
 let ack
 const properties=new Map(),requests=[]
-const sandbox=vm.createContext({PropertiesService:{getScriptProperties:()=>({getProperty:key=>properties.get(key),setProperty:(key,value)=>properties.set(key,value)})},Date,Utilities:{formatDate(value){return value.toISOString().slice(0,19).replace('T',' ')}},SpreadsheetApp:{getActiveSpreadsheet:()=>book,openById:()=>book,flush(){}},
+const sandbox=vm.createContext({PropertiesService:{getScriptProperties:()=>({getProperty:key=>properties.get(key),setProperty:(key,value)=>properties.set(key,value)})},Date,Utilities:{formatDate(value){return value.toISOString().slice(0,19).replace('T',' ')}},SpreadsheetApp:{Dimension:{ROWS:'ROWS'},getActiveSpreadsheet:()=>book,openById:()=>book,flush(){}},
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
  UrlFetchApp:{fetch:(url,options)=>{
   requests.push(url)
@@ -168,6 +193,7 @@ assert.equal(priceSheet.getRange(displayedRow,5).getValue(),'2026-11-20 13:00:00
 assert(!ack.manual_cells.some(c=>c.sheet_id===priceSheet.id&&c.a1==='E'+displayedRow));
 const frozenFormula=sheet.getRange('E22').getFormula(),frozenValue=sheet.getRange('E22').getValue();
 feed.current_month='2026-12';
+feed.receipts=[{date:'2026-12-01',amount:66300}]
 feed.rows=[{date:'2026-11-19',key:'service:cut',quantity:300,amount:1800000}];
 sync();
 assert.equal(sheet.getRange('E22').getFormula(),frozenFormula,'Past months retain formulas');
@@ -195,8 +221,8 @@ assert.equal(december.getRange('B3').getValue(),40,'December beard price follows
 assert.equal(december.getRange('B4').getValue(),68,'Two-cut plan price follows the app catalog')
 assert.equal(december.getRange('B5').getValue(),102,'Three-cut plan price follows the app catalog')
 assert.equal(december.getRange('B6').getValue(),'','Four-cut plan has no invented price before its app registration')
-assert.equal(december.getRange('G3').getValue(),'Convênio 2 cortes')
-assert.equal(december.getRange('H3').getValue(),'Convênio 3 cortes')
+assert.equal(december.getRange('G3').getValue(),'convenio machado 2 cabelo')
+assert.equal(december.getRange('H3').getValue(),'convenio machado 3 cabelo')
 assert.equal(december.getRange('I3').getValue(),'Convênio 4 cortes')
 assert.equal(december.getRange('G4').getValue(),1,'The existing plan column receives the sale')
 assert.equal(december.getRange('AD3').getValue(),'','Duplicate old plan column is retired')
@@ -209,12 +235,135 @@ assert.equal(december.formats.get('4,18'),'0.00;-0.00;;@','Product revenue displ
 assert.equal(december.formats.get('4,22'),'0.00;-0.00;;@','Daily total displays two decimals')
 assert.equal(december.getRange('R4').getValue(),30,'An existing manual product edit remains protected')
 assert.equal(december.getRange('V4').getValue(),658,'Manual product edit affects visible total')
+const audit=book.getSheetByName('Conferência 2026-12')
+assert.equal(audit.frozen,1)
+assert.equal(audit.widths.get(1),280)
+assert.equal(audit.getRange('G2').getValue(),663)
+assert.equal(audit.getRange('H2').getValue(),658)
+assert.equal(audit.getRange('I2').getValue(),-5)
+assert.equal(audit.getRange('J2').getValue(),663)
+assert.equal(audit.getRange('K2').getValue(),-5)
+assert.equal(audit.getRange('I33').getValue(),-5)
+assert.match(audit.formats.get('2,9'),/Red/)
 december.getRange('R4').setFormula(productFormula)
 sync()
 assert.equal(december.getRange('V4').getValue(),663,'After resuming products, December total matches app sales')
 assert.equal(sheet.getRange('E22').getValue(),frozenValue,'November remains unchanged after December sync')
+feed.catalog.push({key:'product:water',name:'Produto - Água',price:500})
+feed.rows.push({date:'2026-12-01',key:'product:water',quantity:2,amount:0,product_amount:1000})
+sync()
+sync()
+const detailCol=december.getLastColumn()
+assert.equal(december.getRange(3,detailCol).getValue(),'Produto - Água')
+assert.equal(december.getRange(4,detailCol).getValue(),2)
+assert.equal(december.getRange(35,detailCol).getValue(),10)
+feed.catalog.find(i=>i.key==='product:water').price=600
+sync()
+assert.equal(december.getRange(2,detailCol).getValue(),6)
+assert.equal(december.getRange(35,detailCol).getValue(),10)
+assert.equal(december.getRange('V4').getValue(),663)
+assert.equal(december.getRange('G3').getValue(),'convenio machado 2 cabelo')
+feed.catalog.push({key:'service:ear',name:'Depilação orelha',price:2000,active:true})
+feed.rows.push({date:'2026-12-01',key:'service:ear',quantity:2,amount:4000})
+sync()
+const earCol=december.getLastColumn()
+assert.equal(december.getRange(35,earCol).getValue(),40)
+assert.equal(december.getRange('V4').getValue(),703)
+// Distinguish actual payment date from publication and source-sheet edits.
+assert.equal(audit.getRange('I2').getValue(),40)
+assert.equal(audit.getRange('K2').getValue(),0)
+// Adopt an earlier audit with the same first row and unquoted sheet references.
+audit.getRange('G2').setFormula(audit.getRange('J2').getFormula())
+for(const cell of ['A2','B2','C2','H2'])audit.getRange(cell).setFormula(audit.getRange(cell).getFormula().replaceAll("'DEZEMBRO'!",'DEZEMBRO!'))
+sync()
+assert.equal(audit.getRange('G2').getValue(),663)
+assert.equal(audit.getRange('J2').getValue(),703)
+feed.receipts[0].amount=70300
+feed.receipts.push({date:'2026-12-11',amount:500})
+feed.rows.push({date:'2026-12-11',key:'products',quantity:1,amount:500})
+december.getRange('R14').setValue(45)
+december.getRange('S38').setFormula('=R14')
+december.getRange('U14').setValue(12)
+audit.getRange('A44').setValue('Anotação manual')
+const lastEntry=[...audit.cells].filter(([k,v])=>k.endsWith(',4')&&['Plano','Serviço'].includes(v)).length+1
+audit.getRange(lastEntry+2,1).setValue('Composição do app')
+audit.getRange(lastEntry+3,3).setFormula('=SUM(C2:C'+lastEntry+')')
+audit.getRange(lastEntry+4,3).setFormula('=H33')
+audit.getRange('J3').setFormula('=H3')
+audit.getRange('C2').setValue(80)
+feed.catalog.push({key:'service:novo',name:'Água e barba',price:2000,active:true})
+sync()
+sync()
+assert.equal(audit.getRange('A2').getValue(),'Água e barba','New service appears alphabetically before its first sale')
+assert.equal(audit.getRange('B2').getValue(),0)
+assert.equal(audit.getRange('A3').getValue(),'Barbo terapia')
+assert.equal(audit.getRange('B3').getValue(),2)
+assert.equal(audit.getRange('C3').getValue(),80)
+assert.equal(audit.getRange('A45').getValue(),'Anotação manual')
+assert.equal(audit.getRange(lastEntry+3,1).getValue(),'Composição do app')
+assert.equal(audit.getRange(lastEntry+4,3).getFormula(),'=SUM(C2:C'+(lastEntry+1)+')')
+assert.equal(audit.getRange(lastEntry+5,3).getFormula(),'=H33')
+assert.equal(audit.getRange('J3').getFormula(),'=H3')
+assert.equal(audit.getRange('C3').getFormula(),'','Typed amount follows its source after sorting')
+assert.equal(december.getRange('R14').getValue(),45)
+assert.equal(december.getRange('U14').getValue(),12)
+assert.equal(december.getRange('S38').getFormula(),'=R14')
+assert.equal(audit.getRange('G12').getValue(),5)
+assert.equal(audit.getRange('H12').getValue(),45)
+assert.equal(audit.getRange('I12').getValue(),40)
+assert.equal(audit.getRange('K12').getValue(),40)
+assert.equal(audit.getRange('G33').getValue(),708)
+assert.equal(audit.getRange('H33').getValue(),748)
+assert.equal(audit.getRange('I33').getValue(),40)
+assert.equal(audit.getRange('K33').getValue(),40)
+assert(ack.manual_cells.some(cell=>cell.a1==='R14'))
+const future=book.insertSheet('JANEIRO')
+for(const [key,value] of Object.entries({E3:'CORTE',F3:'BARBA',G3:'PLANO PRATA',R3:'PRODUTOS',S3:'OUTROS',T3:'DESCONTOS',V3:'TOTAL'}))future.getRange(key).setValue(value)
+sheets.splice(sheets.indexOf(december),1)
+sheets.splice(sheets.indexOf(sheet),1)
+feed.receipts=[]
+feed.year=2027
+feed.starts_on='2027-01-01'
+feed.rows=[]
+feed.catalog.find(i=>i.key==='product:water').active=true
+sync()
+const futureCount=ack.bindings
+sync()
+assert.equal(ack.bindings,futureCount)
+assert.equal(future.getRange('V4').getValue(),0)
+feed.current_month='2027-01'
+feed.rows=[{date:'2027-01-01',key:'products',quantity:1,amount:500},{date:'2027-01-01',key:'product:water',quantity:1,amount:0,product_amount:500}]
+sync()
+sync()
+assert.equal(future.getRange('V4').getValue(),5)
 feed.fingerprint='stable-test';sync();
 const requestCount=requests.length;
 sync();
 assert.deepEqual(requests.slice(requestCount).map(url=>url.split('/').at(-1)),['feed','heartbeat'],'Unchanged data does not rewrite the annual workbook');
-console.log('PASS spreadsheet connector: history, manual priority, resume, retries, actual prices, discounts, tips, products, repasses, new services/plans, pause and deletions.')
+const annual=book.insertSheet('FEVEREIRO')
+for(const [key,value] of Object.entries({E3:'CORTE',F3:'BARBA',I3:'Extrato',R3:'PRODUTOS',S3:'DESCONTOS',T3:'SAÍDAS MANUAIS',T4:3,V3:'TOTAL',V5:90,V6:'=R5'}))annual.getRange(key).setValue(value)
+feed.current_month='2027-02'
+feed.fingerprint=''
+feed.rows=[{date:'2027-02-01',key:'service:cut',quantity:1,amount:4000},
+ {date:'2027-02-01',key:'products',quantity:1,amount:500},
+ {date:'2027-02-01',key:'discounts',quantity:0,amount:200}]
+feed.receipts=[{date:'2027-02-01',amount:4300}]
+sync()
+assert.equal(annual.getRange('I3').getValue(),'Extrato')
+assert.equal(annual.getRange('V4').getValue(),40,'Annual template subtracts discounts and manual outflows')
+assert.equal(annual.getRange('V5').getValue(),90)
+assert.equal(annual.getRange('V6').getFormula(),'=R5')
+const feb=book.getSheetByName('Conferência 2027-02')
+assert.equal(feb.getRange('G2').getValue(),43)
+assert.equal(feb.getRange('H2').getValue(),40)
+assert.equal(feb.getRange('I2').getValue(),-3)
+assert.equal(feb.getRange('J2').getValue(),43)
+assert.equal(feb.getRange('F30').getValue(),'Total')
+feed.receipts.push({...feed.receipts[0]})
+assert.throws(sync,/Recebimentos diários inválidos/)
+assert.equal(feb.getRange('G2').getValue(),43,'Invalid duplicate rows never inflate the audit')
+feed.receipts.pop()
+feed.rows.push({...feed.rows[1]})
+assert.throws(sync,/Lançamento diário duplicado/)
+assert.equal(annual.getRange('V4').getValue(),40)
+console.log('PASS spreadsheet connector: daily receipt reconciliation, annual layout, alphabetical view, history, manual priority, resume, retries, actual prices, discounts, tips, products, repasses, new services/plans, pause and deletions.')

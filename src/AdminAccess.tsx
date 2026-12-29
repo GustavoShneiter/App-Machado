@@ -8,7 +8,7 @@ import { isWebApp } from './appExperience'
 import { copyText } from './deviceTools'
 import './admin-access.css'
 
-export function AdminAccess({ children }: { children: ReactNode }) {
+export function AdminAccess({ children }: { children: (accountId: string) => ReactNode }) {
   const [checking, setChecking] = useState(true)
   const [allowed, setAllowed] = useState(false)
   const [accountId,setAccountId] = useState('')
@@ -94,7 +94,7 @@ export function AdminAccess({ children }: { children: ReactNode }) {
     finally { setSubmitting(false) }
   }
 
-  if (allowed) return <Fragment key={accountId}>{children}</Fragment>
+  if (allowed) return <Fragment key={accountId}>{children(accountId)}</Fragment>
   if (checking) return <main className="auth-shell machado-ui"><p role="status">{native || isWebApp() ? 'Abrindo Machado Gestão…' : 'Verificando acesso…'}</p></main>
   if (registration) return <main className="auth-shell machado-ui access-shell"><section className="auth-card access-card access-recovery" aria-labelledby="registration-title">
     <img className="access-logo" src="/logo-machado.png" alt="Machado"/>

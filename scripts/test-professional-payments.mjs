@@ -4,7 +4,7 @@ import {readFile,readdir} from 'node:fs/promises'
 import pg from 'pg'
 import {pool} from '../server/db.mjs'
 import {professionalAction,professionalSnapshot} from '../server/professionals.mjs'
-import {spreadsheetAdmin,sheetSnapshot,sheetCatalog,subtractBaseline} from '../server/spreadsheets.mjs'
+import {spreadsheetAdmin,sheetSnapshot,sheetReceipts,sheetCatalog,subtractBaseline} from '../server/spreadsheets.mjs'
 
 // Disposable database/role: no test customers, commands or payments in production.
 const suffix=randomBytes(6).toString('hex'),database='machado_qa_payments_'+suffix,role='machado_qa_pay_'+suffix
@@ -23,6 +23,7 @@ try{
  await temp.query("insert into auth.users(id,email,tenant_id) values($1,'owner@example.invalid',$4),($2,'pro@example.invalid',$4),($3,'other@example.invalid',$4)",[owner,user,otherUser,units[0].id])
  await temp.query("insert into profiles(id,name,role,tenant_id) values($1,'Owner','owner',$4),($2,'Pro','professional',$4),($3,'Other','professional',$4)",[owner,user,otherUser,units[0].id])
  await scoped(owner,async c=>{
+  await c.query("insert into business_hours(weekday,opens_at,closes_at) select d,'08:00','22:00' from generate_series(1,7) d")
   pro=(await c.query("insert into professionals(name,profile_id,default_commission_percent) values('Pro',$1,40) returning id",[user])).rows[0].id
   otherPro=(await c.query("insert into professionals(name,profile_id,default_commission_percent) values('Other',$1,60) returning id",[otherUser])).rows[0].id
   service=(await c.query("insert into services(name,price_cents,duration_minutes,commission_mode) values('Corte',4000,40,'professional') returning id")).rows[0].id
@@ -164,6 +165,10 @@ try{
  assert.equal(new Date(addedAppointment.starts_at).toISOString(),new Date('2098-03-13T10:00:00-03:00').toISOString());
  assert.equal(addedAppointment.service_name,'Corte + Corte');
  await action(otherUser,otherPro,'set_status',{id:sibling.appointment_id,status:'completed'});
+ await scoped(owner,async c=>{
+  const prices=(await c.query('select i.unit_price_cents,e.gross_cents,e.commission_cents from command_items i join commission_entries e on e.command_item_id=i.id where i.command_id=$1',[sibling.id])).rows
+  assert.deepEqual(prices,Array(2).fill({unit_price_cents:4000,gross_cents:4000,commission_cents:2400}),'Appointment total cannot replace the individual service price')
+ })
  await action(otherUser,otherPro,'receive',{id:sibling.id,method:'cash',expected_total:8000});
  await scoped(owner,async c=>{
   assert.equal((await c.query('select status from commands where id=$1',[mixedCommand])).rows[0].status,'awaiting_payment','Receiving one barber does not close the other');
@@ -178,7 +183,7 @@ try{
  assert.equal(new Date(routedAppointment.starts_at).getTime(),new Date(addedAppointment.starts_at).getTime(),'Additional services may share an occupied start time');
  await scoped(owner,async c=>{
   await c.query('savepoint conflict_check');
-  await assert.rejects(c.query("insert into appointments(customer_id,professional_id,service_id,starts_at,ends_at,expected_price_cents) select customer_id,professional_id,service_id,starts_at,ends_at,expected_price_cents from appointments where id=$1",[routedAppointment.id]),/adicional|exclusion|conflit|overlap/i);
+  await assert.rejects(c.query("insert into appointments(customer_id,professional_id,service_id,starts_at,ends_at,expected_price_cents) select customer_id,professional_id,service_id,starts_at,ends_at,expected_price_cents from appointments where id=$1",[routedAppointment.id]),/adicional|exclusion|conflit|overlap|já tem atendimento neste horário/i);
   await c.query('rollback to savepoint conflict_check');
   const management=(await c.query('select office_snapshot() snap')).rows[0].snap;
   assert(management.appointments.some(a=>a.id===routedAppointment.id));
@@ -193,6 +198,82 @@ try{
   await spreadsheetAdmin(c,'connect','POST',{spreadsheet_url:'https://docs.google.com/spreadsheets/d/567890123456789012345678/edit',year:2099,starts_on:'2099-01-01'},{id:owner,role:'owner'},'https://example.invalid');
   assert.equal((await c.query('select count(*)::int n from spreadsheet_connections')).rows[0].n,2);
  });
+ // Reopen and settle the adjusted 7500-cent command with multiple tenders.
+ const reopen=()=>scoped(owner,c=>c.query('select reopen_command($1)',[command]))
+ const officeReceive=payload=>scoped(owner,c=>c.query("select office_action('receive',$1)",[payload]))
+ const proReceive=payload=>action(user,pro,'receive',payload)
+ const part=(method,amount_cents)=>({method,amount_cents})
+ const split={id:command,method:'split',expected_total:7500,payments:[part('cash',1501),part('pix',5999)]}
+ await reopen()
+ for(const receive of [officeReceive,proReceive]){
+  for(const payments of [null,{},[],[part('pix',7500)],[part('cash',1),part('cash',7499)],
+   [part('invalid',2),part('cash',7498)],[part('cash',0),part('pix',7500)],
+   [part('cash',-1),part('pix',7501)],[part('cash','1'),part('pix',7499)],
+   [part('cash',0.5),part('pix',7499.5)],[part('cash',1),part('pix',7498)],
+   [part('cash',1),part('pix',7500)]]){
+   await assert.rejects(receive({...split,payments}),/pagamento|centavos/)
+  }
+  await assert.rejects(receive({...split,method:'cash'}),/pagamento/)
+  await assert.rejects(receive({...split,method:undefined}),/pagamento/)
+  await assert.rejects(receive({...split,expected_total:7499}),/total/)
+ }
+ const ledger=()=>scoped(owner,async c=>{
+  const active=(await c.query("select method,amount_cents from payments where command_id=$1 and reversed_at is null order by method",[command])).rows
+  const movements=(await c.query("select payment_method method,sum(amount_cents)::int amount_cents from cash_movements where command_id=$1 group by payment_method having sum(amount_cents)<>0 order by payment_method",[command])).rows
+  assert.deepEqual(movements,active,'Cash sales and reversals must reconcile by payment method')
+  return active
+ })
+ assert.deepEqual(await ledger(),[])
+ const month=(await temp.query("select to_char(now() at time zone 'America/Sao_Paulo','YYYY-MM') as month")).rows[0].month
+ const receiptsTotal=()=>scoped(owner,async c=>(await sheetReceipts(c,month)).reduce((sum,row)=>sum+row.amount,0))
+ const priorReceipts=await receiptsTotal()
+ const commissions=()=>scoped(owner,async c=>(await c.query('select e.id,e.gross_cents,e.commission_cents,e.status from commission_entries e join command_items i on i.id=e.command_item_id where i.command_id=$1 order by e.id',[command])).rows)
+ const priorCommissions=await commissions()
+ assert.equal(priorCommissions.length,3)
+ await Promise.all([officeReceive(split),officeReceive(split)])
+ assert.deepEqual(await ledger(),split.payments)
+ assert.equal(await receiptsTotal(),priorReceipts+7500)
+ const drawer=await scoped(owner,async c=>{
+  const id=(await c.query('select id from cash_sessions where closed_at is null')).rows[0].id
+  await c.query("select office_action('close_cash',$1)",[{id}])
+  return id
+ })
+ await assert.rejects(reopen(),/Abra o caixa/)
+ assert.deepEqual(await ledger(),split.payments)
+ await scoped(owner,c=>c.query("select office_action('open_cash','{}')"))
+ await action(user,pro,'reopen_command',{id:command})
+ assert.deepEqual(await ledger(),[])
+ assert.equal(await receiptsTotal(),priorReceipts)
+ await assert.rejects(action(user,pro,'delete_command',{id:command}),/histórico de pagamento/)
+ await scoped(owner,async c=>{
+  const history=(await c.query('select session_id=$2 original,payment_method method,sum(amount_cents)::integer amount_cents from cash_movements where command_id=$1 group by 1,2 having sum(amount_cents)<>0 order by 1 desc,2',[command,drawer])).rows
+  assert.deepEqual(history,[...split.payments.map(row=>({original:true,...row})),...split.payments.map(row=>({original:false,method:row.method,amount_cents:-row.amount_cents}))])
+ })
+ const all={...split,payments:[part('cash',1),part('credit',2),part('debit',3),part('other',4),part('pix',7490)]}
+ await Promise.all([proReceive(all),proReceive(all)])
+ assert.deepEqual(await ledger(),all.payments)
+ assert.deepEqual(await commissions(),priorCommissions)
+ assert.equal(await receiptsTotal(),priorReceipts+7500)
+ await reopen()
+ assert.deepEqual(await ledger(),[])
+ await officeReceive({id:command,method:'debit'})
+ assert.deepEqual(await ledger(),[part('debit',7500)])
+ // Keep the redeemed session for commissions but charge only the extra service.
+ await action(user,pro,'reopen_command',{id:coveredCommand})
+ await action(user,pro,'add_command_service',{command_id:coveredCommand,service_id:secondService})
+ const extra={id:coveredCommand,method:'split',payments:[part('cash',500),part('pix',2500)],expected_total:3000}
+ const priorExtra=await receiptsTotal()
+ await officeReceive(extra)
+ assert.equal(await receiptsTotal(),priorExtra+3000)
+ await action(user,pro,'reopen_command',{id:coveredCommand})
+ await proReceive(extra)
+ assert.equal(await receiptsTotal(),priorExtra+3000)
+ await scoped(owner,async c=>{
+  const rows=(await c.query('select method,amount_cents from payments where command_id=$1 and reversed_at is null order by method',[coveredCommand])).rows
+  assert.deepEqual(rows,extra.payments)
+  assert.equal((await c.query('select id from package_redemptions where command_item_id=$1',[coveredItem])).rowCount,1)
+ })
+ console.log('PASS: split payments, invalid amounts, concurrent settlement, reversals and reconciliation per method.')
  console.log('PASS: own service edit/add, server commissions/catalog pricing, own snapshot, tenant isolation, no drawer leak, closed drawer guard, concurrent receipt exactly once, management synchronization and separate unpaid commission.')
 }finally{
  if(temp)await temp.end()

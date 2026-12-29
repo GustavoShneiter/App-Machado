@@ -65,7 +65,7 @@ export const cashBalance = (state: Operations, session: CashSession) => session.
 export function receivedInSession(state: Operations, session: CashSession, method = 'all') {
   const matches = (value: string) => method === 'all' || (method === 'cards' ? ['debit', 'credit'].includes(value) : value === method)
   return state.movements
-    .filter(m => m.session_id === session.id && m.type === 'sale' && m.amount_cents > 0 && matches(m.payment_method))
+    .filter(m => m.session_id === session.id && matches(m.payment_method) && ((m.type === 'sale' && m.amount_cents > 0) || (m.type === 'expense' && m.command_id && m.amount_cents < 0)))
     .reduce((sum, movement) => sum + movement.amount_cents, 0)
 }
 export function cashLedger(state: Operations, filters: { sessionId?: string; month?: string; method?: string; direction?: string; professional?: string; search?: string }) {
@@ -89,35 +89,74 @@ export function receivedOnDay(state: Operations, day: string, method = 'all') {
   return state.payments.filter(p => !p.reversed_at && dayKey(p.paid_at) === day && matches(p.method)).reduce((sum,p) => sum+p.amount_cents,0)
     + state.packageSales.filter(p => p.status !== 'cancelled' && dayKey(p.sold_at) === day && matches(p.method)).reduce((sum,p) => sum+p.amount_cents,0)
 }
+const counter = '__counter__'
+const cents = (value: number) => Number.isFinite(value) ? Math.round(value) : 0
+// A command may contain more than one barber. Allocate its exact cents rather
+// than round each share separately, which can make a chart's parts disagree.
+export function allocateCents(amount: number, weights: { id: string; weight: number }[]) {
+  const grouped = new Map<string, number>()
+  for (const entry of weights) grouped.set(entry.id, (grouped.get(entry.id) ?? 0) + Math.max(0, cents(entry.weight)))
+  const rows = [...grouped].sort(([a], [b]) => a.localeCompare(b)).map(([id, weight]) => ({ id, weight }))
+  const total = rows.reduce((sum, row) => sum + row.weight, 0), absolute = Math.abs(cents(amount)), sign = amount < 0 ? -1 : 1
+  if (!total) return new Map([[counter, cents(amount)]])
+  const shares = rows.map(row => { const raw = absolute * row.weight / total; return { id: row.id, value: Math.floor(raw), remainder: raw - Math.floor(raw) } })
+  const remaining = absolute - shares.reduce((sum, row) => sum + row.value, 0)
+  const ranked = [...shares].sort((a, b) => b.remainder - a.remainder || a.id.localeCompare(b.id))
+  for (let index = 0; index < remaining; index++) ranked[index % ranked.length].value++
+  return new Map(shares.map(row => [row.id, row.value * sign]))
+}
+
+// Group before allocating a receipt among professionals. Rounding each tender
+// separately would shift cents between barbers when the customer splits a bill.
+export function paymentsByCommand(state: Operations, from: string, to: string) {
+  const groups = new Map<string, Payment[]>()
+  for (const payment of state.payments) {
+    if (payment.reversed_at) continue
+    const date = dayKey(payment.paid_at)
+    if (date < from || date > to) continue
+    const payments = groups.get(payment.command_id) ?? []
+    payments.push(payment)
+    groups.set(payment.command_id, payments)
+  }
+  return groups
+}
 export function summarize(state: Operations, from: string, to: string, professional = '') {
   const appointments = state.appointments.filter(a => dayKey(a.starts_at) >= from && dayKey(a.starts_at) <= to && (!professional || a.professional_id === professional))
   const completed = appointments.filter(a => a.status === 'completed')
-  const completedIds = new Set(state.appointments.filter(a => a.status === 'completed' && dayKey(a.starts_at) >= from && dayKey(a.starts_at) <= to).map(a => a.id))
-  const commands = state.commands.filter(c => ['awaiting_payment','closed'].includes(c.status) && (c.appointment_id ? completedIds.has(c.appointment_id) : dayKey(c.occurred_at??c.created_at) >= from && dayKey(c.occurred_at??c.created_at) <= to))
-  const matchingItems = (commandId: string) => state.items.filter(item => item.command_id === commandId && (!professional || item.professional_id === professional))
-  const selectedCommands = commands.filter(command => !professional || matchingItems(command.id).length > 0)
-  const includedCommandIds = new Set(selectedCommands.map(command => command.id))
-  const items = state.items.filter(i => includedCommandIds.has(i.command_id) && (!professional || i.professional_id === professional))
-  const proportion = (command: Command) => {
-    if (!professional) return 1
-    const all = state.items.filter(item => item.command_id === command.id).reduce((sum,item) => sum+item.unit_price_cents*item.quantity,0)
-    const selected = matchingItems(command.id).reduce((sum,item) => sum+item.unit_price_cents*item.quantity,0)
-    return all > 0 ? selected/all : 0
+  const appointmentDates = new Map(state.appointments.map(a => [a.id, a.starts_at]))
+  const eligible = state.commands.filter(c => ['awaiting_payment','closed'].includes(c.status))
+  const commands = eligible.filter(c => {
+    const day = dayKey((c.appointment_id && appointmentDates.get(c.appointment_id)) || c.occurred_at || c.closed_at || c.created_at)
+    return day >= from && day <= to
+  })
+  const covered = new Set(state.packageRedemptions.map(r => r.command_item_id))
+  const byCommand = new Map<string, Item[]>()
+  for (const item of state.items) {
+    const list = byCommand.get(item.command_id) ?? []
+    list.push(item)
+    byCommand.set(item.command_id, list)
+  }
+  const selectedCommands = commands.filter(command => !professional || byCommand.get(command.id)?.some(i => i.professional_id === professional))
+  const items = selectedCommands.flatMap(command => byCommand.get(command.id) ?? []).filter(i => !professional || i.professional_id === professional)
+  function share(command: Command, receivedAmount?: number) {
+    const weights = (byCommand.get(command.id) ?? []).filter(i => !covered.has(i.id)).map(i => ({ id: i.professional_id ?? counter, weight: i.unit_price_cents * i.quantity }))
+    const total = receivedAmount ?? Math.max(0, weights.reduce((sum, row) => sum + row.weight, 0) + command.surcharge_cents - command.discount_cents)
+    return professional ? allocateCents(total, weights).get(professional) ?? 0 : total
   }
   const packageSales = professional ? [] : state.packageSales.filter(sale => dayKey(sale.sold_at) >= from && dayKey(sale.sold_at) <= to && sale.status !== 'cancelled')
   const packageGross = packageSales.reduce((sum, sale) => sum + sale.amount_cents, 0)
-  const serviceGross = items.reduce((s, i) => s + i.unit_price_cents * i.quantity, 0)
-  const adjustments = selectedCommands.reduce((sum,command) => sum + Math.round((command.surcharge_cents-command.discount_cents)*proportion(command)),0)
-  const gross = serviceGross + adjustments + packageGross
+  const gross = selectedCommands.reduce((sum, command) => sum + share(command), packageGross)
   const earned = items.reduce((s, i) => s + i.commission_cents, 0)
   const itemIds = new Set(items.map(i => i.id))
   const pending = state.commissions.filter(e => itemIds.has(e.command_item_id) && e.status === 'pending').reduce((s, e) => s + e.commission_cents, 0)
   const paidCommission = state.commissions.filter(e => itemIds.has(e.command_item_id) && e.status === 'paid').reduce((s, e) => s + e.commission_cents, 0)
-  const received = state.payments.filter(p => !p.reversed_at && dayKey(p.paid_at) >= from && dayKey(p.paid_at) <= to).reduce((sum,payment) => {
-    const command=state.commands.find(row => row.id === payment.command_id)
-    return sum + (professional ? command ? Math.round(payment.amount_cents*proportion(command)) : 0 : payment.amount_cents)
-  },0) + packageGross
-  const count = includedCommandIds.size + packageSales.length
+  let received = packageGross
+  const groups = paymentsByCommand(state, from, to)
+  for (const command of eligible) {
+    const receipts = groups.get(command.id)
+    if (receipts) received += share(command, receipts.reduce((sum, row) => sum + row.amount_cents, 0))
+  }
+  const count = selectedCommands.length + packageSales.length
   return { appointments, completed, gross, earned, pending, paidCommission, received, shop: gross - earned, ticket: count ? Math.round(gross / count) : 0 }
 }
 

@@ -74,7 +74,11 @@ function destinoPadrao(name, headers) {
     DEPILACAONARIZ: ['DEPILACAO'], DEPILACAOORELHA: ['DEPILACAO']
   };
   const names = [normalized].concat(aliases[normalized] || []);
-  return headers.find(header => names.indexOf(normalizar(header)) >= 0) || name;
+  for (const candidate of names) {
+    const exact = headers.find(header => normalizar(header) === candidate);
+    if (exact) return exact;
+  }
+  return name;
 }
 function novaAba(book, name, headings) {
   let sheet = book.getSheetByName(name);
@@ -127,6 +131,119 @@ function sincronizarCatalogo(book,feed,manualCells,resumed,resume) {
     entry[2]=JSON.stringify(old);
   }
   if(entries.length&&JSON.stringify(entries)!==originalMeta){meta.getRange(2,1,entries.length,3).setValues(entries);sheet.getRange(2,2,Math.max(1,sheet.getLastRow()-1),1).setNumberFormat('R$ #,##0.00');}
+  return byKey;
+}
+
+// The monthly template uses fixed addresses, including manual cells. Sort a
+// linked view instead of moving those columns or repricing historical sales.
+function conferenciaMensal(book, monthKey, sheet, sourcesByColumn, separator, lastDay, hasReceipts) {
+  const title = 'Conferência ' + monthKey;
+  const marker = 'Serviços e planos';
+  let view = book.getSheetByName(title);
+  if (view && view.getRange('A1').getValue() !== marker) return;
+  if (!view) view = book.insertSheet(title);
+  const tab = "'" + sheet.getName() + "'!";
+  const entries = [...sourcesByColumn].filter(([, items]) => items.some(i => /^(service|package):/.test(i.key)));
+  entries.sort(([, a], [, b]) => a[0].key.split(':')[0] === b[0].key.split(':')[0]
+    ? a[0].name.localeCompare(b[0].name, 'pt-BR', {sensitivity:'base', numeric:true})
+    : a[0].key.startsWith('service:') ? -1 : 1);
+  const items = [[marker, 'Quantidade', 'Bruto (R$)', 'Tipo']];
+  for (const [col, group] of entries) {
+    const letter = coluna(col);
+    items.push(['=' + tab + letter + '3', '=SUM(' + tab + letter + '4:' + letter + '34)', '=' + tab + letter + '35',
+      group[0].key.startsWith('package:') ? 'Plano' : 'Serviço']);
+  }
+  const height = Math.max(items.length, lastDay + 2);
+  if (view.getMaxRows() < height) view.insertRowsAfter(view.getMaxRows(), height-view.getMaxRows());
+  if (view.getMaxColumns() < 11) view.insertColumnsAfter(view.getMaxColumns(), 11-view.getMaxColumns());
+  const old = view.getDataRange();
+  const formulas = old.getFormulas(), values = old.getValues();
+  // Grow the report only into free space. Never blanket-clear notes below it.
+  const detail = hasReceipts && (values[0][9] === 'Publicado (R$)' ||
+    values.every((row,i) => ![9,10].some(c => formulas[i][c] || (row[c] != null && row[c] !== ''))));
+  const audit = [['Dia', hasReceipts ? 'App (R$)' : 'Itens (R$)', 'Planilha (R$)', 'Diferença (R$)']];
+  if (detail) audit[0].push('Publicado (R$)', 'Planilha − publicado (R$)');
+  for (let day = 1; day <= lastDay; day++) {
+    const prefix = monthKey + '-' + String(day).padStart(2, '0') + '|';
+    const sales = key => vinculoFormula(0, prefix + key, separator).slice(3);
+    const published = '=' + sales('serviceSales') + '+' + sales('products') + '-' + sales('discounts');
+    const difference = col => '=ROUND(H' + (day+1) + '-' + col + (day+1) + separator + '2)';
+    const row = [day, hasReceipts ? '=' + sales('received') : published, '=' + tab + 'V' + (day + 3), difference('G')];
+    if (detail) row.push(published, difference('J'));
+    audit.push(row);
+  }
+  audit.push(['Total', ...Array.from({length:audit[0].length-1},(_,i) => {
+    const col = coluna(7+i);
+    return '=SUM(' + col + '2:' + col + (lastDay+1) + ')';
+  })]);
+  const columnLink = formula => /^='?[A-Za-zÇç]+'?!([A-Z]+)3$/.exec(formula || '')?.[1];
+  const linked = i => columnLink(formulas[i]?.[0]) && ['Serviço','Plano'].includes(values[i]?.[3]);
+  let end = 1;
+  while (linked(end)) end++;
+  const occupied = (i,j) => formulas[i]?.[j] || (values[i]?.[j] != null && values[i][j] !== '');
+  const preserved = (i,j) => formulas[i][j] || (typeof values[i][j]==='string' && values[i][j].startsWith('=') ? "'"+values[i][j] : values[i][j]);
+  const summary = values.findIndex(row=>row[0]==='Composição do app');
+  const canExpand = summary >= end && values.slice(end,summary).every((_,n)=>![0,1,2,3].some(j=>occupied(end+n,j)));
+  const userRows = !canExpand && items.some((_,i) => i>0 && !linked(i) && [0,1,2,3].some(j=>occupied(i,j)));
+  if (!userRows) {
+    // Keep any overridden amount/quantity with the same source column when
+    // the alphabetical order changes. A formula entered by hand also wins.
+    const previous = new Map();
+    for (let i=1;i<end;i++) previous.set(columnLink(formulas[i][0]),i);
+    for (const row of items.slice(1)) {
+      const i=previous.get(columnLink(row[0]));
+      if (!i) continue;
+      for (const j of [1,2]) {
+        const template = j===1 ? /^=SUM\('?[A-Za-zÇç]+'?![A-Z]+4:[A-Z]+34\)$/ : /^='?[A-Za-zÇç]+'?![A-Z]+35$/;
+        if (occupied(i,j) && !template.test(formulas[i][j])) row[j]=preserved(i,j);
+      }
+    }
+    if (canExpand && items.length>end) {
+      // The original summary begins at A24. Insert before the final linked
+      // item so SUM(C2:C22) grows automatically and F:K never moves.
+      const count=items.length-end;
+      const needed=values.length+count;
+      if (view.getMaxRows()<needed) view.insertRowsAfter(view.getMaxRows(),needed-view.getMaxRows());
+      view.getRange(Math.max(2,end),1,count,4).insertCells(SpreadsheetApp.Dimension.ROWS);
+    }
+    view.getRange(1,1,items.length,4).setValues(items);
+    if (end>items.length) view.getRange(items.length+1,1,end-items.length,4).clearContent();
+  }
+  const width = audit[0].length;
+  for (let i=1;i<audit.length;i++) for (let j=1;j<width;j++) {
+    if (!occupied(i,j+5)) continue;
+    const template = i===audit.length-1 ? /^=SUM\([G-K]2:[G-K]\d+\)$/ :
+      j===1 || j===4 ? /^=SUMIF\(.*_Machado Dados.*\)$/ :
+      j===2 ? /^='?[A-Za-zÇç]+'?!V\d+$/ : /^=ROUND\(H\d+-[GJ]\d+[,;]2\)$/;
+    if (!template.test(formulas[i][j+5])) audit[i][j]=preserved(i,j+5);
+  }
+  view.getRange(1,6,audit.length,width).setValues(audit);
+  const styleHeader = range => range.setBackground('#155442').setFontColor('#ffffff').setFontWeight('bold').setWrap(true);
+  const stripe = (col,rows,cols) => {
+    if (!rows) return;
+    view.getRange(2,col,rows,cols).setBackgrounds(Array.from({length:rows},(_,i)=>Array(cols).fill(i%2?'#edf4ef':'#ffffff')))
+      .setFontColor('#193e33').setVerticalAlignment('middle');
+  };
+  view.setFrozenRows(1);
+  view.setRowHeight(1,40);
+  view.setRowHeights(2,height-1,26);
+  [280,110,125,100,24,66,130,130,145,135,166].slice(0,width+5).forEach((size,i)=>view.setColumnWidth(i+1,size));
+  styleHeader(view.getRange('A1:D1'));
+  styleHeader(view.getRange(1,6,1,width));
+  styleHeader(view.getRange(audit.length,6,1,width));
+  if (!userRows) stripe(1,items.length-1,4);
+  stripe(6,lastDay,width);
+  if (!userRows) view.getRange(2,3,items.length-1 || 1,1).setNumberFormat('#,##0.00');
+  view.getRange(2,7,audit.length-1,width-1).setNumberFormat('#,##0.00');
+  for (const col of detail ? [9,11] : [9]) {
+    view.getRange(2,col,lastDay,1).setNumberFormat('[Red]+#,##0.00;[Red]-#,##0.00;"–"').setFontWeight('bold');
+  }
+  view.getRange('G1').setNote(hasReceipts
+    ? 'Pagamentos por data de recebimento e vendas de convênios, sem estornos. Pode incluir caixa ainda aberto.'
+    : 'O servidor ainda não forneceu recebimentos. Referência pelos lançamentos publicados.');
+  view.getRange('I1').setNote('Planilha menos app. Confira a data do atendimento, a data de pagamento, o fechamento do caixa e os lançamentos manuais.');
+  if (detail) view.getRange('J1').setNote('Serviços cobrados, convênios vendidos, acréscimos e produtos, menos descontos. Resgates não geram receita.');
+  return view;
 }
 
 function sincronizarMachado() {
@@ -144,9 +261,25 @@ function sincronizarPlanilha(connection) {
     const feed = requestMachado('feed',undefined,connection);
     if (feed.spreadsheet_id !== connection.spreadsheetId) throw new Error('A conexão aponta para outra planilha.');
     if (!feed.enabled) return;
-    const properties=PropertiesService.getScriptProperties(),cacheKey='sync-v3-'+connection.spreadsheetId;
+    const properties=PropertiesService.getScriptProperties(),cacheKey='sync-v7-'+connection.spreadsheetId;
     if(feed.fingerprint&&properties.getProperty(cacheKey)===feed.fingerprint&&Date.now()-Number(properties.getProperty(cacheKey+'-inspected'))<30*60*1000){
       requestMachado('heartbeat',{},connection);return;
+    }
+    const totals = new Map(), headersSeen = new Set(), manualCells = [], resumed = [];
+    const currentMonth = feed.current_month || feed.starts_on.slice(0,7);
+    // Each source is aggregated by date/key on the server. Reject a malformed
+    // snapshot before touching the workbook instead of guessing which row wins.
+    const keys = new Set();
+    for (const row of feed.rows) {
+      const key = row.date + '|' + row.key;
+      if (keys.has(key)) throw new Error('Lançamento diário duplicado na publicação de ' + row.date + '.');
+      keys.add(key);
+    }
+    const hasReceipts = Array.isArray(feed.receipts);
+    if (hasReceipts) for (const row of feed.receipts) {
+      if (!row.date.startsWith(currentMonth + '-') || !Number.isSafeInteger(row.amount) || totals.has(row.date+'|received'))
+        throw new Error('Recebimentos diários inválidos.');
+      totals.set(row.date+'|received',row.amount/100);
     }
     book = SpreadsheetApp.openById(connection.spreadsheetId);
     if (!book || book.getId() !== connection.spreadsheetId) throw new Error('Confira a planilha configurada.');
@@ -158,8 +291,6 @@ function sincronizarPlanilha(connection) {
     const storedControls = controlSheet.getLastRow() > 1 ? controlSheet.getRange(2, 1, controlSheet.getLastRow() - 1, 5).getValues() : [];
     let controls = storedControls.map(row => row.slice(0,4).concat([JSON.parse(row[4])]));
     let controlsDirty=false;
-    const totals = new Map(), headersSeen = new Set(), manualCells = [], resumed = [];
-    const currentMonth = feed.current_month || feed.starts_on.slice(0,7);
     // Retire only the current/future months' old adjustment links. Earlier
     // months stay byte-for-byte as published.
     const retired = controls.filter(row => String(row[2]).endsWith('|adjustments') && String(row[2]).slice(0,7) >= currentMonth);
@@ -175,29 +306,59 @@ function sincronizarPlanilha(connection) {
       if (String(row[0]).slice(0,7)<currentMonth) totals.set(row[0],numero(row[1]));
     }
     const add = (key, value) => totals.set(key, (totals.get(key) || 0) + value);
+    let auditSheet;
     const catalog = new Map(feed.catalog.map(item => [item.key, item]));
     const resume = new Set(feed.resume_cells.map(cell => cell.sheet_id + '|' + cell.a1));
-    sincronizarCatalogo(book,feed,manualCells,resumed,resume);
+    const priceRows = sincronizarCatalogo(book,feed,manualCells,resumed,resume);
     const monthSheets = book.getSheets().filter(sheet => MONTHS.indexOf(normalizar(sheet.getName()) === 'MARCO' ? 'MARÇO' : sheet.getName().toUpperCase()) >= 0);
+    // Resume empty future periods separately if Google interrupts a large annual setup.
+    const layoutData = JSON.stringify([feed.catalog.map(i=>[i.key,i.name,i.price,i.active]),feed.mappings]);
+    const layout = layoutData.length<4000 ? layoutData :
+      Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,layoutData,Utilities.Charset.UTF_8));
+    const futureKey = cacheKey+'-layout2';
+    const done = new Set(properties.getProperty(futureKey)===layout ? (properties.getProperty(futureKey+'-months')||'').split(',') : []);
+    if (properties.getProperty(futureKey)!==layout && layout.length<4000) {
+      properties.setProperty(futureKey+'-months','');
+      properties.setProperty(futureKey,layout);
+    }
     for (const sheet of monthSheets) {
-      const month = MONTHS.indexOf(sheet.getName().toUpperCase()) + 1;
+      const month = MONTHS.findIndex(name=>normalizar(name)===normalizar(sheet.getName())) + 1;
       const monthKey = feed.year + '-' + String(month).padStart(2, '0');
       if (monthKey < feed.starts_on.slice(0, 7)) continue;
       if (monthKey < currentMonth) continue;
+      const emptyFuture = monthKey > currentMonth && !feed.rows.some(r=>r.date.startsWith(monthKey)) && !resume.size && layout.length<4000;
+      if(emptyFuture && done.has(monthKey)){
+        sheet.getDataRange().getValues()[2].forEach((v,i)=>{if(v && (i>=29 || i>=4 && i<17)) headersSeen.add(String(v));});
+        continue;
+      }
       const values = sheet.getDataRange().getValues();
       const formulas = sheet.getDataRange().getFormulas();
       const headers = values[2].map(String);
       const productsColumn = headers.findIndex(value => normalizar(value) === 'PRODUTOS') + 1;
       const discountsColumn = headers.findIndex(value => normalizar(value) === 'DESCONTOS') + 1;
       const totalColumn = headers.findIndex(value => normalizar(value) === 'TOTAL') + 1;
-      if (!productsColumn || !discountsColumn || !totalColumn) throw new Error('Revise os cabeçalhos de ' + sheet.getName() + '.');
+      const manualExpenses = discountsColumn===19 && normalizar(headers[19])==='SAIDASMANUAIS';
+      if (productsColumn!==18 || (discountsColumn!==20 && !manualExpenses) || totalColumn!==22) throw new Error('Revise os cabeçalhos de ' + sheet.getName() + '.');
       const serviceHeaders = headers.filter((value,index) => value && index >= 4 && (index < productsColumn - 1 || index >= 29));
       serviceHeaders.forEach(header => headersSeen.add(header));
       const adjustmentColumn = totalColumn - 1;
-      if (normalizar(headers[adjustmentColumn - 1]) === 'AJUSTESDOAPP') sheet.getRange(3, adjustmentColumn).clearContent();
-      sheet.getRange(4, adjustmentColumn, 31, 1).clearContent();
-      // Keep the retired adjustment column out of sight without shifting formulas.
-      sheet.hideColumns(adjustmentColumn);
+      // Only retire recognized links. A typed adjustment or custom formula
+      // must remain visible, even if its former link was already removed.
+      const adjustmentHeader = normalizar(headers[adjustmentColumn - 1]);
+      if (!adjustmentHeader || adjustmentHeader==='AJUSTESDOAPP') {
+        let manual = false;
+        for (let row=4;row<=34;row++) {
+          const formula = formulas[row-1]?.[adjustmentColumn-1];
+          const value = values[row-1]?.[adjustmentColumn-1];
+          const old = retired.find(c=>Number(c[0])===sheet.getSheetId() && c[1]===coluna(adjustmentColumn)+row);
+          if (formula && old && old[4]===formula && JSON.parse(old[3])===0) sheet.getRange(row,adjustmentColumn).clearContent();
+          else if (formula || (value!=null && value!=='' && value!==0)) manual=true;
+        }
+        if (!manual) {
+          if (adjustmentHeader && !formulas[2][adjustmentColumn-1]) sheet.getRange(3,adjustmentColumn).clearContent();
+          sheet.hideColumns(adjustmentColumn);
+        }
+      }
       // The original optional-decimal mask prints a dangling comma in pt-BR.
       sheet.getRange(4, 5, 31, productsColumn - 5).setNumberFormat('0;-0;;@');
       sheet.getRange(4, productsColumn, 31, discountsColumn - productsColumn + 1).setNumberFormat('0.00;-0.00;;@');
@@ -207,15 +368,22 @@ function sincronizarPlanilha(connection) {
       const columnFor = new Map();
       const sourcesByColumn = new Map();
       const legacyKey = {5:'CORTE',6:'BARBA',7:'PLANOPRATA',8:'PLANOOURO',9:'PLANODIAMANTE',10:'ACABAMENTO',11:'BARBAEXPRESS',12:'SOBRANCELHA',13:'DEPILACAO',14:'HIDRATACAO',15:'SELAGEM',16:'RELAXAMENTO',17:'COLORACAO'};
-      let lastColumn = Math.max(headers.length, sheet.getLastColumn());
+      let lastColumn = Math.max(29, headers.length, sheet.getLastColumn());
+      const missing = new Set();
       for (const item of sources) {
-        const chosen = feed.mappings[item.key] || destinoPadrao(item.name, serviceHeaders);
+        const label = feed.mappings[item.key] || (normalizar(item.name) === 'DEPILACAOORELHA' ? item.name : destinoPadrao(item.name, serviceHeaders));
+        if ((item.active || rows.some(r=>r.key===item.key)) && !headers.some(h=>normalizar(h)===normalizar(label))) missing.add(normalizar(label));
+      }
+      const capacity = sheet.getMaxColumns();
+      if(lastColumn + missing.size > capacity) sheet.insertColumnsAfter(capacity,lastColumn + missing.size - capacity);
+      for (const item of sources) {
+        const chosen = feed.mappings[item.key] || (normalizar(item.name) === 'DEPILACAOORELHA' ? item.name : destinoPadrao(item.name, serviceHeaders));
         let col = headers.findIndex((value,index) => index >= 4 && normalizar(value) === normalizar(chosen)) + 1;
         const hasChanges = rows.some(row => row.key === item.key);
-        if (!col && !hasChanges) continue;
+        if (!col && !hasChanges && item.active !== true) continue;
         if (!col) {
           col = ++lastColumn;
-          if (col > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), col - sheet.getMaxColumns());
+
           sheet.getRange(3, col).setValue(chosen.startsWith('=') ? "'" + chosen : chosen);
           sheet.getRange(3, col, 32, 1).setBackground('#edf4ef').setFontColor('#163e30');
           sheet.setColumnWidth(col, 150);
@@ -240,7 +408,7 @@ function sincronizarPlanilha(connection) {
             const value = values[row - 1]?.[col - 1] ?? '';
             const formula = formulas[row - 1]?.[col - 1] ?? '';
             const control = controlsByCell.get(sheet.getSheetId()+'|'+coluna(col)+row);
-            return value === '' || value === 0 || Boolean(formula && control);
+            return formula ? Boolean(control && formula===control[4] && JSON.parse(control[3])===0) : value==='';
           });
           if (!owned) continue;
           sheet.getRange(3,col,32,1).clearContent();
@@ -258,17 +426,26 @@ function sincronizarPlanilha(connection) {
       // below always use the prices charged on each recorded sale.
       for (const [col, items] of sourcesByColumn) {
         if (col > totalColumn) sheet.getRange(4, col, 31, 1).setNumberFormat('0;-0;;@');
+        if (col > 29 && items.length === 1 && !formulas[1]?.[col-1]) {
+          const price = sheet.getRange(2,col);
+          const priceRow = priceRows.get(items[0].key)?.[1];
+          if (priceRow && (values[1]?.[col-1] == null || values[1][col-1] === '')) price.setFormula("='Serviços e preços'!B" + priceRow);
+        }
         if (col < 5 || col > 17) continue;
         const priceRow = col - 3;
         const samePrice = items.every(item => item.price === items[0].price);
         const size = col >= 7 && col <= 9 ? col - 5 : null;
-        const label = size ? 'Convênio ' + size + ' cortes' : items.length === 1 ? items[0].name : sheet.getRange(3,col).getValue();
-        if (label) {sheet.getRange(priceRow,1).setValue(label);sheet.getRange(3,col).setValue(label);}
-        if (samePrice) sheet.getRange(priceRow,2).setValue(items[0].price / 100);
+        const plan = size && items.find(item => item.key.startsWith('package:') && /CONVENIO/.test(normalizar(item.name)));
+        const rawLabel = plan ? plan.name : items.length === 1 ? items[0].name : sheet.getRange(3,col).getValue();
+        const label = String(rawLabel).startsWith('=') ? "'" + rawLabel : rawLabel;
+        if (size && label && !formulas[36]?.[col-2] && /^(PLANO|CONVENIO)/.test(normalizar(values[36]?.[col-2]))) sheet.getRange(37,col-1).setValue(label);
+        if (label && !formulas[priceRow-1]?.[0] && values[priceRow-1]?.[0]!==label) sheet.getRange(priceRow,1).setValue(label);
+        if (label && !formulas[2]?.[col-1] && values[2]?.[col-1]!==label) sheet.getRange(3,col).setValue(label);
+        if (samePrice && !formulas[priceRow-1]?.[1] && values[priceRow-1]?.[1]!==items[0].price/100) sheet.getRange(priceRow,2).setValue(items[0].price / 100);
       }
       // Show the planned four-cut slot without inventing a price or a sale:
       // this package only gets a price when it exists in the app catalog.
-      if (!sourcesByColumn.has(9)) {sheet.getRange('A6').setValue('Convênio 4 cortes');sheet.getRange('B6').clearContent();sheet.getRange('I3').setValue('Convênio 4 cortes');}
+      if (!sourcesByColumn.has(9) && normalizar(headers[8])==='PLANODIAMANTE' && !formulas[5]?.[0] && !formulas[5]?.[1] && !formulas[2]?.[8]) {sheet.getRange('A6').setValue('Convênio 4 cortes');sheet.getRange('B6').clearContent();sheet.getRange('I3').setValue('Convênio 4 cortes');}
       for (const row of rows) {
         const dateKey = row.date + '|';
         if (row.key === 'products') { add(dateKey + 'products', row.amount / 100); continue; }
@@ -278,6 +455,11 @@ function sincronizarPlanilha(connection) {
         const destination = columnFor.get(row.key);
         if (!destination || !catalog.has(row.key)) throw new Error('Configure o vínculo de um serviço removido no aplicativo.');
         add(dateKey + destination.key, row.quantity);
+        if (row.key.startsWith('product:')) {
+          // R already includes the revenue, even if a manual override replaces it.
+          add(monthKey + '|' + destination.key + '|amount', numero(row.product_amount) / 100);
+          continue;
+        }
         add(dateKey + 'serviceSales', row.amount / 100);
         add(monthKey + '|' + destination.key + '|amount', row.amount / 100);
       }
@@ -290,9 +472,9 @@ function sincronizarPlanilha(connection) {
         for (const destination of columnFor.values()) desired.set(coluna(destination.col) + row, {row, col: destination.col, key: date + '|' + destination.key});
         for (const [col, key] of [[productsColumn,'products'],[discountsColumn,'discounts']])
           desired.set(coluna(col) + row, {row, col, key: date + '|' + key});
-        desired.set(coluna(totalColumn) + row, {row, col:totalColumn, key:date+'|serviceSales',base:'=R'+row+'+S'+row+'-T'+row});
+        desired.set(coluna(totalColumn) + row, {row, col:totalColumn, key:date+'|serviceSales',base:'=R'+row+(manualExpenses?'-S':'+S')+row+'-T'+row});
       }
-      for (const destination of columnFor.values()) if (destination.col >= 5 && destination.col < productsColumn)
+      for (const destination of columnFor.values()) if ((destination.col >= 5 && destination.col < productsColumn) || (destination.col > 29 && !formulas[34]?.[destination.col-1] && !values[34]?.[destination.col-1]))
         desired.set(coluna(destination.col)+'35',{row:35,col:destination.col,key:monthKey+'|'+destination.key+'|amount',base:0});
       const commissionRow = values.findIndex(row => row.some(cell => normalizar(cell) === 'COMISSOES'));
       if (commissionRow >= 0) {
@@ -306,11 +488,28 @@ function sincronizarPlanilha(connection) {
       const pendingColumns = new Map();
       for (const [a1, target] of desired) {
         const cellKey = sheet.getSheetId() + '|' + a1;
-        if (controlsByCell.has(cellKey)) continue;
+        const existing = controlsByCell.get(cellKey);
+        if (existing) {
+          // The installer uses S for discounts and T for manual expenses.
+          // Only migrate the previous automatic total if still untouched.
+          if (manualExpenses && target.col===totalColumn && JSON.parse(existing[3])==='=R'+target.row+'+S'+target.row+'-T'+target.row
+            && formulas[target.row-1]?.[target.col-1]===existing[4]) {
+            existing[3]=JSON.stringify(target.base);
+            existing[4]=vinculoFormula(target.base, target.key, separator);
+            sheet.getRange(a1).setFormula(existing[4]);
+            controlsDirty=true;
+          }
+          continue;
+        }
         const originalFormula = formulas[target.row - 1]?.[target.col - 1] || '';
         const originalValue = values[target.row - 1]?.[target.col - 1] ?? '';
         if (!originalFormula && originalValue !== '' && typeof originalValue !== 'number')
           continue; // A note or custom text is a manual field.
+        // Preserve typed totals during first connection. Only the known
+        // price-times-quantity template can be replaced by actual charges.
+        if (target.base !== undefined && !originalFormula && originalValue!=='' && originalValue!==0) continue;
+        if (target.base !== undefined && originalFormula && originalFormula!==target.base &&
+          !originalFormula.includes(DATA_SHEET) && !/\$?B\$?\d+.*\*|\*\$?B\$?\d+/.test(originalFormula)) continue;
         const base = target.base === undefined ? baseSemVinculoDuplicado(originalFormula || numero(originalValue), target.key) : target.base;
         const expected = vinculoFormula(base, target.key, separator);
         const control = [sheet.getSheetId(), a1, target.key, JSON.stringify(base), expected];
@@ -319,7 +518,12 @@ function sincronizarPlanilha(connection) {
         pendingColumns.get(target.col).push({row: target.row, formula: expected});
       }
       // Persist intent first. An interrupted setup leaves cells protected as manual.
-      if(pendingColumns.size)salvarControles(controlSheet, controls);
+      if(pendingColumns.size){
+        const added=[...pendingColumns.values()].reduce((n,list)=>n+list.length,0);
+        const capacity=controlSheet.getMaxRows();
+        if(capacity<controls.length+1)controlSheet.insertRowsAfter(capacity,controls.length+1-capacity);
+        controlSheet.getRange(controls.length-added+2,1,added,5).setValues(controls.slice(-added).map(row=>row.slice(0,4).concat([JSON.stringify(row[4])])));
+      }
       for (const [col, targets] of pendingColumns) {
         targets.sort((a,b) => a.row - b.row);
         const contiguous = targets.every((target,index) => target.row === targets[0].row + index);
@@ -328,8 +532,16 @@ function sincronizarPlanilha(connection) {
       }
       // Summary revenue follows every sale, including newly added services
       // and packages outside the original thirteen template columns.
+      if (monthKey === currentMonth && feed.starts_on <= monthKey + '-01') {
+        auditSheet = conferenciaMensal(book, monthKey, sheet, sourcesByColumn, separator, lastDay, hasReceipts);
+      }
       const summary = sheet.getRange('S38');
-      if (summary.getFormula() || summary.getValue() === '') summary.setFormula('=V35');
+      if (!formulas[37]?.[18] && (values[37]?.[18] === '' || values[37]?.[18] == null)) summary.setFormula('=V35');
+      if(emptyFuture){
+        SpreadsheetApp.flush();
+        done.add(monthKey);
+        properties.setProperty(futureKey+'-months',[...done].join(','));
+      }
     }
     const data = [...totals].map(([key,value]) => [key, Math.round(value * 100) / 100]);
     if (data.length > 19999) throw new Error('A base desta planilha atingiu o limite. Configure uma planilha para o próximo período.');
@@ -374,7 +586,7 @@ function sincronizarPlanilha(connection) {
     }
     if(controlsDirty)salvarControles(controlSheet, controls);
     SpreadsheetApp.flush();
-    for (const sheet of monthSheets) {
+    for (const sheet of auditSheet ? [...monthSheets,auditSheet] : monthSheets) {
       const display = sheet.getDataRange().getDisplayValues();
       if (display.some(row => row.some(value => /^#(ERROR!|ERRO!|REF!|VALUE!|VALOR!|DIV\/0!|NAME\?|NOME\?)/.test(value))))
         throw new Error('Há uma fórmula com erro em ' + sheet.getName() + '. Revise a planilha antes de usar os totais.');

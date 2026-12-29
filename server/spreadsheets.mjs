@@ -17,6 +17,26 @@ export function subtractBaseline(current,baseline){
   return {...(a??b),quantity:Number(a?.quantity??0)-Number(b?.quantity??0),amount:Number(a?.amount??0)-Number(b?.amount??0)}
  }).filter(row=>row.quantity!==0||row.amount!==0)
 }
+// Compare actual receipts with the service-date ledger. No join to command
+// items or cash movements: each active tender and package sale contributes once.
+export async function sheetReceipts(client,month){
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw fail('Mês inválido.')
+ const result=await client.query(`with bounds as (
+  select $1::date::timestamp at time zone 'America/Sao_Paulo' as lo,
+   ($1::date+interval '1 month') at time zone 'America/Sao_Paulo' as hi
+ ), receipts as (
+  select p.paid_at as received,p.amount_cents from payments p
+  join commands c on c.id=p.command_id cross join bounds
+  where p.reversed_at is null and c.status in ('awaiting_payment','closed')
+   and p.paid_at>=lo and p.paid_at<hi
+  union all
+  select sold_at,amount_cents from package_sales cross join bounds
+  where status<>'cancelled' and sold_at>=lo and sold_at<hi
+ )
+ select to_char(received at time zone 'America/Sao_Paulo','YYYY-MM-DD') date,
+  sum(amount_cents)::bigint amount from receipts group by 1 order by 1`,[month+'-01'])
+ return result.rows.map(row=>({date:row.date,amount:Number(row.amount)}))
+}
 export async function sheetSnapshot(client,year,from,{live=false,closedCash=false}={}){
  const end=(year+1)+'-01-01'
  const items=(await client.query(`select to_char(coalesce(c.occurred_at,a.starts_at,c.created_at) at time zone 'America/Sao_Paulo','YYYY-MM-DD') date,
@@ -125,6 +145,12 @@ export async function spreadsheetExternal(req,res,{pool,transaction,readBody,sen
   if(!cfg)throw fail('Conexão indisponível.',401)
   if(route==='feed'&&req.method==='GET'){
    const catalog=cfg.publish_on_cash_close&&cfg.catalog_state?.length?cfg.catalog_state:await sheetCatalog(client)
+   // A newly registered service should appear before its first cash close.
+   // Keep any published product detail and prices until the next publication.
+   if(cfg.publish_on_cash_close&&cfg.enabled&&cfg.catalog_state?.length){
+    const known=new Set(catalog.map(item=>item.key))
+    for(const item of await sheetCatalog(client))if(item.active&&/^(service|package):/.test(item.key)&&!known.has(item.key))catalog.push(item)
+   }
    for(const row of cfg.baseline)if(row.name&&!catalog.some(item=>item.key===row.key)&&/^(service|package):/.test(row.key))catalog.push({key:row.key,name:row.name,price:0})
    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date())
    const freshAutomatic=!cfg.last_sync_at&&(await client.query('select 1 from spreadsheet_creation_jobs where year=$1 and spreadsheet_id=$2 and completed_at is not null',[cfg.year,cfg.spreadsheet_id])).rowCount>0
@@ -132,8 +158,10 @@ export async function spreadsheetExternal(req,res,{pool,transaction,readBody,sen
    const latest=cfg.publish_on_cash_close?cfg.last_rows:cfg.enabled?subtractBaseline(await sheetSnapshot(client,cfg.year,cfg.starts_on,{live:cfg.sync_mode==='live'}),cfg.baseline):[]
    const rows=cfg.enabled?[...cfg.last_rows.filter(row=>row.date.slice(0,7)<currentMonth),...latest.filter(row=>row.date.slice(0,7)>=currentMonth)]:[]
    if(cfg.enabled)await client.query('update spreadsheet_connections set last_rows=$1,catalog_state=$2 where year=$3',[JSON.stringify(rows),JSON.stringify(catalog),cfg.year])
-   const fingerprint=hash(JSON.stringify({currentMonth,catalog:[...catalog].sort((a,b)=>a.key.localeCompare(b.key)),rows:[...rows].sort((a,b)=>(a.date+a.key).localeCompare(b.date+b.key)),mappings:cfg.mappings,resume:cfg.resume_cells,revision:cfg.revision}))
-   return {version:2,fingerprint,spreadsheet_id:cfg.spreadsheet_id,enabled:cfg.enabled,year:cfg.year,starts_on:day(cfg.starts_on),current_month:currentMonth,mappings:cfg.mappings,resume_cells:cfg.resume_cells,catalog,rows,generated_at:new Date().toISOString()}
+   const receipts=cfg.enabled&&currentMonth.startsWith(cfg.year+'-')&&currentMonth>=day(cfg.starts_on).slice(0,7)
+    ?await sheetReceipts(client,currentMonth):[]
+   const fingerprint=hash(JSON.stringify({currentMonth,receipts,catalog:[...catalog].sort((a,b)=>a.key.localeCompare(b.key)),rows:[...rows].sort((a,b)=>(a.date+a.key).localeCompare(b.date+b.key)),mappings:cfg.mappings,resume:cfg.resume_cells,revision:cfg.revision}))
+   return {version:2,fingerprint,spreadsheet_id:cfg.spreadsheet_id,enabled:cfg.enabled,year:cfg.year,starts_on:day(cfg.starts_on),current_month:currentMonth,mappings:cfg.mappings,resume_cells:cfg.resume_cells,catalog,rows,receipts,generated_at:new Date().toISOString()}
   }
   if(route==='heartbeat'&&req.method==='POST'){
    await readBody(req,1024)

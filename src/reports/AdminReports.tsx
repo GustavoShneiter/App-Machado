@@ -3,7 +3,7 @@ import { ArrowDownToLine, ArrowUpFromLine, CalendarDays, ChevronDown, ChevronRig
 import { useCatalog } from '../CatalogStore'
 import { useOperations } from '../OperationsStore'
 import { Modal } from '../ManagementPages'
-import { dateTime, dayKey, exportCsv, labels, money } from '../operations'
+import { dateTime, dayKey, exportCsv, labels, methods, money } from '../operations'
 import { shortDate, weekRange } from '../professional/periods'
 import { buildManagementReport, validReportRange } from './metrics'
 import { RevenueTrend } from './ReportCharts'
@@ -41,6 +41,7 @@ export function AdminReports() {
       ['Relatório Machado', unit], ['Visão', title], ['De', range.from], ['Até', range.to], [],
       ['Faturamento (R$)', amount(report.gross)], ['Recebido no período (R$)', amount(report.received)], ['Comissão gerada (R$)', amount(report.earned)], ['A repassar do período (R$)', amount(report.pending)],
       [professional ? 'Parte da unidade (R$)' : 'Resultado após despesas (R$)', amount(report.result)], ...(!professional ? [['Despesas da unidade (R$)', amount(report.expenses)]] : []), [],
+      ...(!professional ? [['Forma de pagamento', 'Recebido (R$)'], ...report.methods.map(row => [methods[row.method] ?? row.method, amount(row.amount)]), []] : []),
       ['Profissional', 'Serviços', 'Clientes distintos', 'Faturamento (R$)', 'Recebido (R$)', 'Comissão (R$)', 'A repassar (R$)'],
       ...report.people.map(row => [row.name, row.services, row.customers, amount(row.gross), amount(row.received), amount(row.earned), amount(row.pending)]), [],
       ['Composição do faturamento', 'Valor (R$)'], ...report.parts.map(row => [row.label, amount(row.amount)]), [],
@@ -58,6 +59,12 @@ export function AdminReports() {
     <div className="approved-report-layout">
     <div>
     {metric!=='result'?<><section className="finance-main-amount report-active-amount"><h2 className="sr-only">{metric==='gross'?'Faturamento':'Recebido'} no período</h2><strong>{initialLoading?'—':money(metric==='gross'?report.gross:report.received)}</strong><p>{preset?.label??'Período selecionado'} · {professional?selectedName:'Toda a unidade'}</p></section>
+    {metric==='received' && !professional && report.methods.length > 0 && <section aria-label="Recebimentos por forma de pagamento">
+      <header className="approved-section-header"><h2>Por forma de pagamento</h2></header>
+      {report.methods.map(row => <div className="payment-record" key={row.method}>
+        <span>{methods[row.method] ?? row.method}</span><strong>{money(row.amount)}</strong>
+      </div>)}
+    </section>}
     {metric==='gross'&&<section className="approved-daily-chart"><header><span>Faturamento por dia</span>{dayPoint&&<strong>{shortDate(dayPoint.date)} · {money(dayPoint.amount)}</strong>}</header>{report.timeline.length<=14?<><div className="daily-bars" aria-label="Faturamento diário">{report.timeline.map(point=><button key={point.date} aria-label={shortDate(point.date)+': '+money(point.amount)} aria-pressed={selectedDay===point.date} onClick={()=>setSelectedDay(point.date)}><span className="bar-column"><i style={{height:Math.abs(point.amount)/Math.max(...report.timeline.map(p=>Math.abs(p.amount)),1)*100+'%'}}/></span><small>{report.timeline.length<=7?new Date(point.date+'T12:00:00Z').toLocaleDateString('pt-BR',{weekday:'short',timeZone:'UTC'}).replace('.',''):shortDate(point.date)}</small></button>)}</div>{!report.gross&&<p className="form-note">Nenhum faturamento neste período.</p>}</>:<RevenueTrend points={report.timeline}/>}</section>}
     <button className="approved-result-preview" onClick={()=>setMetric('result')}><span><strong>{professional?'Parte da unidade':'Resultado da barbearia'}</strong><small>{professional?'Antes das despesas gerais':'Após comissões e despesas'}</small></span><b>{money(report.result)}</b><ChevronRight size={17}/></button></>:<section className="approved-result"><h2>Como o resultado é formado</h2><p>{professional?selectedName:'Toda a barbearia'} · {shortDate(range.from)} a {shortDate(range.to)}</p><div className="result-lines"><div><span className="tonal-icon mint"><ArrowDownToLine size={20}/></span><span><strong>Faturamento</strong><small>Atendimentos realizados e vendas</small></span><b>{money(report.gross)}</b></div><div><span className="tonal-icon lilac"><Users size={20}/></span><span><strong>Comissões geradas</strong><small>Parte dos profissionais</small></span><b>− {money(report.earned)}</b></div>{!professional&&<div><span className="tonal-icon rose"><ArrowUpFromLine size={20}/></span><span><strong>Despesas</strong><small>Registradas no período</small></span><b>− {money(report.expenses)}</b></div>}</div><div className="approved-balance"><h2>{professional?'Parte da unidade':'Resultado da barbearia'}</h2><strong>{money(report.result)}</strong><p>{professional?'Antes das despesas gerais':'Após comissões e despesas'}</p></div></section>}
     <details className="report-context-note"><summary>Como interpretar os valores</summary><p>Faturamento considera comandas prontas ou pagas na data do atendimento. Recebido segue a data de pagamento. Comissões geradas são descontadas uma vez; o repasse não é uma nova despesa. Pix e cartões não representam dinheiro na gaveta.</p><p>{professional?'Despesas gerais e pacotes sem profissional não são atribuídos a este barbeiro.':'Vendas de pacotes entram uma vez; uso de sessões não repete o valor vendido.'}</p></details>

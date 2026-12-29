@@ -34,7 +34,12 @@ for(const [engine,width,name] of [[chromium,390,'android'],[webkit,390,'iphone']
  }
  try{
   await page.goto(base+'/profissional/atendimentos?comanda=cmd1');await page.getByRole('dialog').waitFor()
-  assert.equal(await page.getByRole('button',{name:'Excluir comanda'}).count(),0)
+  const remove=page.getByRole('button',{name:'Excluir comanda'})
+  let confirmation=''
+  page.once('dialog',async dialog=>{confirmation=dialog.message();await dialog.dismiss()})
+  await remove.click()
+  assert.match(confirmation,/Excluir esta comanda e seu agendamento/)
+  assert.deepEqual(writes,[],'Canceling deletion must leave the command intact')
   assert.equal(await page.getByRole('button',{name:'Nova comanda'}).count(),0)
   await page.getByRole('button',{name:'Editar serviço',exact:true}).click()
   const form=page.locator('form').filter({has:page.getByRole('heading',{name:'Editar serviço realizado'})})
@@ -47,8 +52,9 @@ for(const [engine,width,name] of [[chromium,390,'android'],[webkit,390,'iphone']
   assert.equal(writes[1].action,'receive');assert.equal(writes[1].payload.method,'pix')
   assert.equal(await page.getByRole('button',{name:'Receber',exact:true}).count(),0)
   await page.getByRole('button',{name:'Itens',exact:true}).click();await page.getByText('Pagamento registrado.',{exact:false}).waitFor();await capture('pago')
+  assert.equal(await remove.count(),0,'Closed commands cannot be deleted in the professional app')
   if(!process.env.PROFESSIONAL_BUILD){await page.goto(base+'/admin/comandas');await page.getByRole('heading',{name:'Comandas',exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Receber',exact:true}).count(),0)}
   assert.deepEqual(errors,[])
-  console.log(`PASS ${name}: shared service/payment UI, no management actions, receipt -> paid in both editions, no overflow.`)
+  console.log(`PASS ${name}: shared service/payment UI, cancel own deletion, no deletion after payment, receipt -> paid in both editions, no overflow.`)
  }finally{await browser.close()}
 }
